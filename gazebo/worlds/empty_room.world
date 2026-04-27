@@ -1,0 +1,14 @@
+<?xml version="1.0" ?>
+<sdf version="1.7">
+  <!-- Placeholder world for ragSlam loop 1.
+       Replace with a richer scene in loop 3 (Gazebo end-to-end).
+       Ground plane + sun is the minimum a robot needs to spawn into. -->
+  <world name="rag_slam_empty_room">
+    <include>
+      <uri>model://ground_plane</uri>
+    </include>
+    <include>
+      <uri>model://sun</uri>
+    </include>
+  </world>
+</sdf>

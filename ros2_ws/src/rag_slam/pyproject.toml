@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rag_slam"
+version = "0.0.1"
+description = "SLAM expressed as queries against a RAG database (pure-Python core)."
+readme = "../../../README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.setuptools.packages.find]
+include = ["rag_slam*"]
+exclude = ["test*"]
