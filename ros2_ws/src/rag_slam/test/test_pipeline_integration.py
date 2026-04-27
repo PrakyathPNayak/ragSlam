@@ -136,10 +136,11 @@ class PipelineIntegrationTests(unittest.TestCase):
 
         # The graph should have grown beyond a single submap.
         self.assertGreater(len(graph), 1)
+        # The toy world is symmetric enough that closures must fire
+        # against the earlier lap; if they ever stop firing, the
+        # detector / embedder has regressed.
+        self.assertGreater(closures, 0)
 
-        # We don't *require* a closure (the toy world is symmetric and
-        # the synthetic features are coarse) but if one fires, the
-        # pose-graph optimisation must not blow up.
         before = graph.poses()
         after = graph.optimise(max_iters=30)
         # All optimised poses must be finite; gauge node fixed.

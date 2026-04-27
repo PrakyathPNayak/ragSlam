@@ -588,3 +588,15 @@ Squashed into a single Loop-7 commit.
   - priority: closes a true coverage gap on integration wiring.
 - ACT: added `test/test_pipeline_integration.py` (synthetic square-room lidar, 18-pose loop, Cauchy closure edge). 106/107 pass (1 ROS-only skip).
 - COMMIT: integration test landed.
+
+## Loop 14 — fix ICP rel_pose convention bug
+
+- OBSERVE: 106/107 pass; integration test PR landed cleanly. Audited rel_pose conventions across `_relative_pose`, ICP, and rag_slam_node.
+- ORIENT: ICP returns "query in match's frame" while fallback returns "match in query's frame". rag_slam_node assumes the latter and inverts; result: every ICP-verified loop closure was given to the pose graph with the *opposite* sign on the measurement.
+- DECIDE: swap source/target in `icp_2d` call inside `LoopClosureDetector._best_match` so its output stays in the documented convention. Add a regression test that drives the ICP code path explicitly.
+- DEVIL:
+  - correctness: verified empirically with a one-line ICP probe ((-5,0,0) for source 10m, target 5m). Convention swap is a sign flip, not a substantive ICP behavioural change.
+  - scope: the fix is at the only place ICP rel_pose is consumed; rag_slam_node, integration test, and existing assertions were already on the documented convention.
+  - priority: this is a P1 logic bug (silently wrong loop edges → wrong optimisation) — beats every cosmetic improvement.
+- ACT: edited `loop_closure.py` (swap arguments + comment), added `test_icp_rel_pose_uses_match_in_query_frame` to test_loop_closure.py with physically consistent clouds. 107/108 pass.
+- COMMIT: rel_pose convention fix landed.

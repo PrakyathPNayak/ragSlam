@@ -190,10 +190,16 @@ class LoopClosureDetector:
                     init = _relative_pose(query.pose, stored_pose)
                 else:
                     init = (0.0, 0.0, 0.0)
+                # ICP convention: applying ``rel_pose`` to ``source``
+                # aligns it with ``target``. We pass ``stored`` as source
+                # and ``query`` as target so the returned transform
+                # matches the rest of this module's convention —
+                # "match in query's frame" — and the ``init`` above is
+                # already in that frame.
                 try:
                     icp = icp_2d(
-                        query_points,
                         stored_points,
+                        query_points,
                         initial_guess=init,
                         max_iter=cfg.icp_max_iter,
                         max_correspondence_distance=cfg.icp_max_correspondence_distance,

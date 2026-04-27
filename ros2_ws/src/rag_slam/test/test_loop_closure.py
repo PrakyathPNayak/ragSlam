@@ -153,6 +153,47 @@ class LoopClosureDetectorTests(unittest.TestCase):
         self.assertAlmostEqual(rdx, 0.0, places=5)
         self.assertAlmostEqual(rdy, -1.0, places=5)
 
+    def test_icp_rel_pose_uses_match_in_query_frame(self) -> None:
+        """When ICP runs, ``cand.rel_pose`` must follow the same
+        "match in query's frame" convention as the fallback path.
+
+        Regression test for the source/target swap bug: an earlier
+        revision returned the inverse transform whenever both clouds
+        were available, which silently flipped the sign of every
+        loop closure edge handed to the pose graph.
+        """
+
+        det = self._make_detector(recent_window=0, min_score=0.5)
+
+        # Match's local cloud (axis-aligned square around itself).
+        match_local = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)]
+        # The same physical world points, but expressed in the query's
+        # frame (query at origin, match 2 m east).
+        query_local = [(x + 2.0, y) for (x, y) in match_local]
+
+        match = Submap(
+            timestamp=0.0,
+            pose=(2.0, 0.0, 0.0),  # match 2 m east of query
+            lidar_features=(1.0, 2.0),
+            lidar_points=tuple(match_local),
+        )
+        query = Submap(
+            timestamp=1.0,
+            pose=(0.0, 0.0, 0.0),
+            lidar_features=(1.0, 2.0),
+            lidar_points=tuple(query_local),
+        )
+
+        det.ingest_submap(match)
+        _, cand = det.ingest_submap(query)
+        self.assertIsNotNone(cand)
+        assert cand is not None
+        # Match is at (+2, 0) in the world; query is at the origin
+        # facing east → match expressed in query's frame is (+2, 0).
+        rdx, rdy, _ = cand.rel_pose
+        self.assertAlmostEqual(rdx, 2.0, places=2)
+        self.assertAlmostEqual(rdy, 0.0, places=2)
+
 
 class LoopClosureWithScanContextTests(unittest.TestCase):
     """End-to-end loop closure using raw 2-D LiDAR scans + ScanContext.
