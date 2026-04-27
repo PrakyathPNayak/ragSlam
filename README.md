@@ -91,7 +91,23 @@ ros2 launch rag_slam rag_slam_demo.launch.py rviz:=true teleop:=true
 
 # Terminal B — watch detected closures
 ros2 topic echo /rag_slam/loop_closures
+
+# Terminal C — watch the back-propagated trajectory (loop 5)
+ros2 topic echo /rag_slam/optimised_path
 ```
+
+The node maintains a 2-D pose graph internally:
+
+* every accepted submap is added as a node,
+* consecutive submaps get an odometry edge (information weight
+  `odom_edge_information`, default `1.0`),
+* every accepted loop closure adds a high-weight edge (information
+  weight `loop_edge_information`, default `100.0`) and triggers a
+  Gauss-Newton optimisation pass.
+
+The optimised trajectory is published as `nav_msgs/Path` on
+`/rag_slam/optimised_path` in the frame given by `optimised_path_frame`
+(default `map`).
 
 ### Embedders
 

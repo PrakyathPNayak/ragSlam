@@ -40,7 +40,7 @@ def _rviz_files() -> list[str]:
 
 setup(
     name=package_name,
-    version="0.0.4",
+    version="0.0.5",
     packages=[package_name, package_name + ".scripts",
               package_name + ".embedders"],
     data_files=[

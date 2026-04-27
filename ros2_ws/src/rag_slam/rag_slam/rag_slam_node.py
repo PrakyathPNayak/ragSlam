@@ -14,6 +14,7 @@ from rag_slam.embeddings import Embedder, HashProjectionEmbedder
 from rag_slam.embedders import ScanContextEmbedder
 from rag_slam.loop_closure import LoopClosureConfig, LoopClosureDetector
 from rag_slam.map_ingestor import MapIngestor
+from rag_slam.pose_graph import PoseGraph2D
 from rag_slam.query_engine import QueryEngine
 from rag_slam.rag_store import InMemoryRagStore
 
@@ -43,6 +44,56 @@ def _build_embedder(name: str) -> Embedder:
     )
 
 
+def _wrap_angle(a: float) -> float:
+    """Wrap an angle to ``(-π, π]`` (mirrors :mod:`rag_slam.pose_graph`)."""
+    while a > math.pi:
+        a -= 2.0 * math.pi
+    while a <= -math.pi:
+        a += 2.0 * math.pi
+    return a
+
+
+def _relative_pose_2d(
+    a: tuple[float, float, float],
+    b: tuple[float, float, float],
+) -> tuple[float, float, float]:
+    """Pose ``b`` expressed in ``a``'s frame, as ``(dx, dy, dyaw)``.
+
+    Used by the ROS node to convert two world-frame submap poses into
+    the relative measurement that the pose graph wants on its
+    odometry edges.
+    """
+    dx_w = b[0] - a[0]
+    dy_w = b[1] - a[1]
+    c = math.cos(a[2])
+    s = math.sin(a[2])
+    return (
+        c * dx_w + s * dy_w,
+        -s * dx_w + c * dy_w,
+        _wrap_angle(b[2] - a[2]),
+    )
+
+
+def _invert_relative_pose_2d(
+    rel: tuple[float, float, float],
+) -> tuple[float, float, float]:
+    """Invert a 2-D relative pose.
+
+    If ``rel`` is the pose of ``B`` in ``A``'s frame, the result is the
+    pose of ``A`` in ``B``'s frame. The detector returns
+    closures as ``rel_pose = pose_of_match_in_query_frame``; the pose
+    graph wants the *match → query* direction, hence this inversion.
+    """
+    rx, ry, ryaw = rel
+    c = math.cos(ryaw)
+    s = math.sin(ryaw)
+    return (
+        -(c * rx + s * ry),
+        -(-s * rx + c * ry),
+        _wrap_angle(-ryaw),
+    )
+
+
 def main(args: list[str] | None = None) -> None:
     """Spin the ragSlam ROS 2 node.
 
@@ -66,7 +117,7 @@ def main(args: list[str] | None = None) -> None:
         import rclpy
         from rclpy.node import Node
         from sensor_msgs.msg import LaserScan
-        from nav_msgs.msg import Odometry
+        from nav_msgs.msg import Odometry, Path
         from geometry_msgs.msg import PoseStamped
         from std_srvs.srv import Trigger
     except ImportError as exc:  # pragma: no cover - exercised only without ROS
@@ -87,6 +138,9 @@ def main(args: list[str] | None = None) -> None:
             self.declare_parameter("loop_closure_max_pose_distance", 5.0)
             self.declare_parameter("loop_closure_min_score", 0.85)
             self.declare_parameter("embedder_type", "scan_context")
+            self.declare_parameter("odom_edge_information", 1.0)
+            self.declare_parameter("loop_edge_information", 100.0)
+            self.declare_parameter("optimised_path_frame", "map")
 
             min_travel = float(
                 self.get_parameter("submap_min_travel_distance").value
@@ -116,6 +170,27 @@ def main(args: list[str] | None = None) -> None:
                 self._embedder, self._store, cfg
             )
 
+            # Pose graph that will be back-propagated whenever a closure
+            # fires. The first inserted submap becomes the gauge.
+            self._pose_graph = PoseGraph2D()
+            self._odom_info = float(
+                self.get_parameter("odom_edge_information").value
+            )
+            self._loop_info = float(
+                self.get_parameter("loop_edge_information").value
+            )
+            if self._odom_info <= 0.0 or self._loop_info <= 0.0:
+                raise ValueError(
+                    "edge information weights must be positive"
+                )
+            self._path_frame = str(
+                self.get_parameter("optimised_path_frame").value
+            )
+            # Per-submap (id → ROS stamp) so we can re-stamp the path
+            # poses after optimisation.
+            self._submap_stamps: dict[int, "rclpy.time.Time"] = {}
+            self._last_submap_id: int | None = None
+
             self._last_pose: tuple[float, float, float] | None = None
 
             self.create_subscription(Odometry, "/odom", self._on_odom, 10)
@@ -123,6 +198,9 @@ def main(args: list[str] | None = None) -> None:
             self.create_service(Trigger, "/rag_slam/dump_size", self._on_dump_size)
             self._closure_pub = self.create_publisher(
                 PoseStamped, "/rag_slam/loop_closures", 10
+            )
+            self._path_pub = self.create_publisher(
+                Path, "/rag_slam/optimised_path", 10
             )
 
             self.get_logger().info(
@@ -163,8 +241,52 @@ def main(args: list[str] | None = None) -> None:
                 return
 
             sid, candidate = self._detector.ingest_submap(submap)
+
+            # Update the pose graph: every accepted submap is a node;
+            # consecutive submaps get an odometry edge derived from
+            # their stored poses. A loop closure (if any) goes in as a
+            # higher-information edge and triggers an optimise.
+            self._pose_graph.add_node(sid, submap.pose)
+            self._submap_stamps[sid] = msg.header.stamp
+            if self._last_submap_id is not None:
+                prev_pose = self._pose_graph.poses().get(self._last_submap_id)
+                if prev_pose is not None:
+                    self._pose_graph.add_edge(
+                        self._last_submap_id,
+                        sid,
+                        _relative_pose_2d(prev_pose, submap.pose),
+                        information=self._odom_info,
+                    )
+            self._last_submap_id = sid
+
             if candidate is None:
+                # No optimise needed — just publish the current
+                # (un-optimised) trajectory so consumers see the new
+                # node.
+                self._publish_path(msg.header.stamp)
                 return
+
+            # Loop edge from match → query (i.e. measurement is the
+            # *query* pose expressed in the *match* frame, which is
+            # the inverse of the rel_pose the detector returns).
+            inv = _invert_relative_pose_2d(candidate.rel_pose)
+            try:
+                self._pose_graph.add_edge(
+                    candidate.match_id,
+                    candidate.query_id,
+                    inv,
+                    information=self._loop_info,
+                )
+            except KeyError:
+                # Either node fell out of the graph (shouldn't happen,
+                # but the detector has its own filtering) — log and
+                # skip the optimisation step.
+                self.get_logger().warn(
+                    f"loop closure references unknown node "
+                    f"({candidate.match_id} or {candidate.query_id})"
+                )
+            else:
+                self._pose_graph.optimise(max_iters=10)
 
             self.get_logger().info(
                 f"loop closure: query={candidate.query_id} match={candidate.match_id} "
@@ -185,6 +307,30 @@ def main(args: list[str] | None = None) -> None:
             pose_msg.pose.orientation.z = math.sin(rdyaw / 2.0)
             pose_msg.pose.orientation.w = math.cos(rdyaw / 2.0)
             self._closure_pub.publish(pose_msg)
+
+            # Publish the freshly-optimised trajectory.
+            self._publish_path(msg.header.stamp)
+
+        def _publish_path(self, stamp) -> None:
+            """Publish the current pose-graph trajectory as ``nav_msgs/Path``."""
+            path = Path()
+            path.header.stamp = stamp
+            path.header.frame_id = self._path_frame
+            poses = self._pose_graph.poses()
+            # Sort by node id so the path is in trajectory order
+            # (insertion order = id order in our wiring).
+            for nid in sorted(poses):
+                x, y, yaw = poses[nid]
+                ps = PoseStamped()
+                ps.header.stamp = self._submap_stamps.get(nid, stamp)
+                ps.header.frame_id = self._path_frame
+                ps.pose.position.x = x
+                ps.pose.position.y = y
+                ps.pose.position.z = 0.0
+                ps.pose.orientation.z = math.sin(yaw / 2.0)
+                ps.pose.orientation.w = math.cos(yaw / 2.0)
+                path.poses.append(ps)
+            self._path_pub.publish(path)
 
         def _on_dump_size(self, _request, response):  # std_srvs/Trigger
             response.success = True

@@ -263,3 +263,112 @@ matching (breaks the simple Embedder ABC — needs a `score(a, b)` API)
 or a learned descriptor.
 
 **NEXT.** See `.agent/next.md`.
+
+---
+
+## Loop 5 — 2026-04-27 — Pose-graph optimisation
+
+**OBSERVE.** After loop 4 the detector reliably produces
+`LoopClosureCandidate`s on the demo (rotation-invariant ring keys,
+ScanContext default), but those candidates were *published and
+forgotten*. The trajectory's stored poses kept their drifted values
+forever. A SLAM system that detects closures but never uses them
+isn't actually correcting drift.
+
+**ORIENT.** Loop-5 seed prescribed a small Gauss-Newton 2-D pose-graph
+optimiser, with consecutive submaps as odometry edges and accepted
+closures as high-information edges. NumPy was permitted but not
+required.
+
+**DECIDE.** Stayed pure-Python — the no-numpy invariant has paid off
+through 4 loops and a 75-node graph (the demo's expected scale) is
+well within reach of dense Gauss-Newton on lists of lists. One
+deviation from the seed: the seed didn't say how to gauge-fix the
+otherwise rank-deficient Hessian, so I used the simplest robust
+approach — pin the *first inserted* node by overwriting its 3×3 block
+of H with identity and zeroing the corresponding row/col elsewhere.
+That node becomes the gauge by construction; the demo always inserts
+the start pose first, which lines up with intuition.
+
+**ACT.** Added in this loop:
+- `rag_slam/pose_graph.py` — `PoseGraph2D` (`add_node`, `add_edge`,
+  `optimise(max_iters, tol)`, `total_chi2`, `poses`, `edges`,
+  `gauge_id`); `PoseEdge` frozen dataclass; `chain_edges` helper for
+  tests; `_solve_dense` Gauss-Jordan with partial pivoting (raises
+  `ValueError` on singular H, which `optimise` catches and bails out
+  rather than crashing). Closed-form residual + 3×3 Jacobians for
+  SE(2) relative-pose constraints. Yaw wraps via the same `_wrap_angle`
+  used elsewhere.
+- `rag_slam/rag_slam_node.py` — added `_relative_pose_2d` and
+  `_invert_relative_pose_2d` module-level helpers (unit-tested without
+  rclpy); added `odom_edge_information`, `loop_edge_information`,
+  `optimised_path_frame` ROS parameters with positivity validation;
+  the node now adds every accepted submap as a pose-graph node, adds
+  an odometry edge between consecutive submaps from their stored poses,
+  and on each closure adds a `match → query` edge (using
+  `_invert_relative_pose_2d` because the detector returns the
+  *match-in-query-frame* direction) and runs `optimise(max_iters=10)`.
+  Optimised trajectory published as `nav_msgs/Path` on
+  `/rag_slam/optimised_path` in `optimised_path_frame` (default `map`).
+  The `Path` is also published when no closure fires, so consumers see
+  every accepted submap as it lands. Per-submap stamps preserved in
+  `_submap_stamps` for the published `PoseStamped` headers.
+- `test/test_pose_graph.py` — 11 tests pinning the optimiser:
+  empty/single-node no-ops; `add_edge` validates nodes, self-edges,
+  non-positive information; `add_node` updates existing without
+  changing insertion order; already-consistent two-node graph is a
+  no-op (and χ² ≈ 0); two-node closure converges from a wildly wrong
+  initial guess; gauge node stays pinned; `chain_edges` round-trip;
+  the loop-5 acceptance criterion (5-node square trajectory with
+  injected gyro drift on each step + one high-weight closure between
+  node 0 and node 4: optimisation strictly decreases χ², the
+  drift-affected last node snaps back near ground truth, intermediate
+  nodes don't get *worse* than the drifted seed); idempotency on a
+  converged graph; `PoseEdge` is frozen.
+- `test/test_build_embedder.py` — renamed conceptually (still that
+  filename for backward compat) and added `RelativePoseHelperTests`:
+  `rel(a, a) == origin`; axis-aligned cases; yaw rotation; round-trip
+  invariance of `_invert_relative_pose_2d`; `invert(rel(a, b)) ==
+  rel(b, a)`. These pin the sign convention of the loop-edge
+  measurement — a sign slip there would mean closures pull the
+  trajectory in the wrong direction.
+- `README.md` — "Try it out" section now documents
+  `/rag_slam/optimised_path`, the three-edge information-weight
+  parameters, and the high-level picture of the embedded pose graph.
+- Versions bumped 0.0.4 → 0.0.5 across `__init__.py`, `setup.py`,
+  `package.xml`, `pyproject.toml`.
+
+**VALIDATE.**
+- `python -m compileall` clean for `rag_slam/`, `test/`, `launch/`.
+- `unittest discover` → 75 tests, 74 OK + 1 skip (the gated ROS test).
+  That's +16 net tests over loop 4 (11 pose-graph + 5
+  relative-pose-helper).
+- `python -c "import rag_slam, rag_slam.rag_slam_node,
+  rag_slam.scripts.teleop_loop, rag_slam.embedders,
+  rag_slam.pose_graph"` succeeds without ROS — invariant holds.
+- The 5-node square + closure test exercises the *exact* failure mode
+  loop 5 was meant to fix: integrated odometry drift left the last
+  node ≥ 0.05 m off ground truth before optimisation; after one
+  closure + 30 GN iterations the last node is back within 5 cm of
+  truth.
+
+**REFLECT.** Three design decisions worth keeping. (a) Keeping the
+optimiser in pure Python avoided a numpy/package.xml dance for a
+problem that's fundamentally small — and means any contributor can
+read the Jacobian assembly without translating between numpy
+shorthand and the math. (b) Splitting `_relative_pose_2d` and
+`_invert_relative_pose_2d` into module-level functions (instead of
+methods on `RagSlamNode`) made the sign convention unit-testable
+without rclpy — the 5 helper tests caught one sign slip during
+development. (c) Publishing `nav_msgs/Path` on every accepted submap
+(not only on closures) means RViz shows a steadily-growing
+trajectory; closures appear as visible "snaps" rather than as a
+silent state change.
+
+The biggest known-unknown: there's no robust kernel (Huber/Cauchy/DCS),
+so a bad closure would yank the whole graph. The detector's
+`min_score` and `max_pose_distance` gates remain the only protection.
+This is documented in the module docstring; loop 6 is a candidate
+place to add it.
+
+**NEXT.** See `.agent/next.md`.
