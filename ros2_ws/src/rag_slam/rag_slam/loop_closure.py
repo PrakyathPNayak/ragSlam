@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import Sequence
 
 from rag_slam.embeddings import Embedder
 from rag_slam.rag_store import RagStore
@@ -173,8 +174,16 @@ class LoopClosureDetector:
 # ----------------------------------------------------------------------
 
 
-def _xy_distance(a: tuple[float, float, float], b) -> float:
-    """Euclidean distance over the (x, y) components of two poses."""
+def _xy_distance(
+    a: tuple[float, float, float],
+    b: Sequence[float] | None,
+) -> float:
+    """Euclidean distance over the (x, y) components of two poses.
+
+    ``b`` is intentionally permissive: it comes from
+    ``MemoryEntry.metadata.get("pose")``, so it may be ``None`` or any
+    ``Sequence[float]`` of length ≥ 2.
+    """
     if b is None or len(b) < 2:
         return math.inf
     dx = a[0] - b[0]
@@ -184,11 +193,13 @@ def _xy_distance(a: tuple[float, float, float], b) -> float:
 
 def _relative_pose(
     query: tuple[float, float, float],
-    match,
+    match: Sequence[float] | None,
 ) -> tuple[float, float, float]:
     """Pose of ``match`` expressed in the frame of ``query``.
 
     Both inputs are 2D poses ``(x, y, yaw)`` in the same map frame.
+    ``match`` is permissive (``None`` or any ``Sequence[float]`` of
+    length ≥ 2) for the same reason as :func:`_xy_distance`.
     """
     if match is None or len(match) < 2:
         return (0.0, 0.0, 0.0)
