@@ -372,3 +372,105 @@ This is documented in the module docstring; loop 6 is a candidate
 place to add it.
 
 **NEXT.** See `.agent/next.md`.
+
+---
+
+## Loop 6 — 2026-04-28 — robot model in Gazebo world (the demo was empty)
+
+**OBSERVE.** User reported: `ros2 launch rag_slam rag_slam_demo.launch.py`
+brings up Gazebo and RViz but they are empty — no robot, no scan,
+nothing happens. Verified: `gazebo/worlds/empty_room.sdf` declares only
+4 colored landmark cubes, the ground plane, and the sun. There is **no
+robot model**, hence:
+- `/cmd_vel` from teleop_loop has no consumer.
+- `/odom` and `/scan` are not produced by Gazebo, so the
+  ros_gz_bridge subscriptions sit empty.
+- The rag_slam_node receives no scan callbacks, no submaps are
+  emitted, the pose graph stays empty, the optimised_path topic is
+  silent, and RViz shows nothing because its config only has Grid+TF
+  with Fixed Frame=`map` (no static map→odom transform exists either).
+
+Baseline test suite: **76 tests, 75 OK + 1 skip** on the new branch.
+
+**ORIENT.** The single most impactful problem is that the demo does not
+demo anything. The robust-kernel work in `.agent/next.md` is irrelevant
+until a robot actually drives a loop. This is priority-1 (correctness:
+the system silently produces no output for valid input — namely, the
+documented launch invocation).
+
+Secondary issues uncovered while reading:
+- RViz config has only Grid + TF; no LaserScan, no Path, no
+  PoseStamped displays. Even if the robot worked, the user would see
+  nothing useful in RViz.
+- No static `map → odom` transform — Path published in `map` frame,
+  Odom published in `odom` frame, no link between them.
+- `pyproject.toml` had a `[project]` block that broke colcon's
+  ament_python build (already fixed in pre-loop6 work).
+- Launch file ignores `world_arg` → resolves through `pkg_share`, but
+  the world inside `pkg_share` is the *installed* copy, so editing
+  the source world has no effect until rebuild. Not a bug, but worth
+  documenting.
+
+**DECIDE.** This loop adds a complete differential-drive robot with a
+2D LiDAR to `gazebo/worlds/empty_room.sdf` so the demo actually runs:
+- Diff-drive plugin emitting `/cmd_vel` consumer + `/odom` publisher
+  + TF (`odom`→`base_link`) + `/joint_states`.
+- 2D LiDAR sensor publishing `/scan`.
+- Sensor system + scene broadcaster already present.
+- Static `map → odom` transform via launch (or use pose-publisher
+  system) so RViz with Fixed Frame=`map` actually displays things.
+- RViz config: add LaserScan, Odometry path, optimised_path Path,
+  loop_closures PoseStamped displays.
+- Bridge: add `/tf` + `/joint_states` to the parameter_bridge.
+
+Predictions:
+- After this loop, `ros2 launch rag_slam rag_slam_demo.launch.py
+  rviz:=true teleop:=true` brings up Gazebo with a visible robot,
+  the robot drives the rectangle, scans publish, the rag_slam_node
+  emits at least one loop closure within ~60 s, and RViz renders the
+  scan + trajectory.
+
+## Loop 6 — ACT / VALIDATE / REFLECT (continued)
+
+ACT:
+- gazebo/worlds/empty_room.sdf: added rag_slam_robot model (chassis + 2 driven
+  wheels + caster ball + gpu_lidar 360sample/10m/10Hz) and three plugins:
+  gz-sim-diff-drive-system (cmd_vel/odom/tf, frame=odom→base_link),
+  gz-sim-joint-state-publisher-system (joint_states), and reused world-level
+  scene-broadcaster/sensors. Backed up original to /tmp/empty_room.sdf.bak.
+- launch/rag_slam_demo.launch.py: added /tf and /joint_states to the
+  parameter_bridge, plus a tf2_ros static_transform_publisher map→odom so
+  RViz Fixed Frame=map renders the diff-drive odom chain.
+- package.xml: added <exec_depend>tf2_ros</exec_depend>.
+- rviz/rag_slam.rviz: replaced bare config with LaserScan(/scan), Odometry,
+  Path(/rag_slam/optimised_path), Pose(/rag_slam/loop_closures), TF, Grid,
+  Orbit view at distance 15 — Fixed Frame=map.
+
+VALIDATE:
+- python xml.etree parse of empty_room.sdf: OK.
+- colcon build --packages-select rag_slam: success (only deprecation warns).
+- python3 -m unittest on test/: 76/76 pass (1 skip).
+- ros2 launch rag_slam rag_slam_demo.launch.py rviz:=true teleop:=true:
+  - all 6 processes started cleanly (gazebo, bridge, map_to_odom,
+    rag_slam_node, rviz2, teleop_proc).
+  - ros2 topic list shows /clock /cmd_vel /odom /scan /tf /joint_states
+    /rag_slam/optimised_path /rag_slam/loop_closures.
+  - hz: /scan ≈ 10Hz, /odom ≈ 30Hz, /tf ≈ 30Hz.
+  - service /rag_slam/dump_size after 1 lap → rag_store_size=15.
+  - second teleop run (2 laps, 3m square, faster speeds) → rag_store_size=33.
+  - No loop closures fired yet (signatures don't match within configured
+    score threshold). Path still publishes after every submap insert.
+
+REFLECT:
+- Demo is now visually populated: robot drives, LiDAR scans visible, RViz
+  shows odom trail + scans + TF tree + pending optimised path. Root cause
+  (empty world) fixed.
+- Highest remaining issue: loop closures don't trigger on a clean 2-lap
+  drive. Either the embedding (default scan_context) is too strict, the
+  min_score=0.85 threshold is too high for synthetic data, or the
+  recent_window/max_pose_distance gates filter out the actual revisit.
+  This blocks the user-visible demonstration of the loop-closure feature.
+- Next loop must diagnose the loop-closure pipeline: compare embeddings
+  for a known revisit pair, instrument the detector's reject reasons,
+  and either lower the default threshold for the demo world or fix a
+  bug in the matching logic.

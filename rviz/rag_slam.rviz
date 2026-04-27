@@ -7,13 +7,75 @@ Visualization Manager:
     - Class: rviz_default_plugins/Grid
       Enabled: true
       Name: Grid
+      Cell Size: 1
+      Plane Cell Count: 20
     - Class: rviz_default_plugins/TF
       Enabled: true
       Name: TF
+      Show Names: true
+      Show Axes: true
+      Show Arrows: false
+    - Class: rviz_default_plugins/LaserScan
+      Enabled: true
+      Name: LaserScan
+      Topic:
+        Value: /scan
+        Reliability Policy: Best Effort
+      Size (m): 0.05
+      Color: 255; 200; 0
+      Style: Points
+    - Class: rviz_default_plugins/Odometry
+      Enabled: true
+      Name: Odometry
+      Topic:
+        Value: /odom
+      Position Tolerance: 0.05
+      Angle Tolerance: 0.05
+      Keep: 100
+      Shape:
+        Color: 0; 200; 0
+        Alpha: 1.0
+        Shaft Length: 0.3
+        Shaft Radius: 0.05
+        Head Length: 0.15
+        Head Radius: 0.1
+    - Class: rviz_default_plugins/Path
+      Enabled: true
+      Name: OptimisedPath
+      Topic:
+        Value: /rag_slam/optimised_path
+      Color: 0; 255; 255
+      Line Style: Lines
+      Line Width: 0.05
+    - Class: rviz_default_plugins/Pose
+      Enabled: true
+      Name: LoopClosure
+      Topic:
+        Value: /rag_slam/loop_closures
+      Shape: Arrow
+      Color: 255; 0; 255
+      Alpha: 1.0
+      Shaft Length: 0.5
+      Shaft Radius: 0.05
+      Head Length: 0.2
+      Head Radius: 0.1
   Global Options:
     Fixed Frame: map
+    Background Color: 48; 48; 48
   Tools:
     - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/FocusCamera
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 15
+      Pitch: 1.0
+      Yaw: 0.785
+      Focal Point:
+        X: 0
+        Y: 0
+        Z: 0
 Window Geometry:
-  Height: 720
+  Height: 800
   Width: 1280

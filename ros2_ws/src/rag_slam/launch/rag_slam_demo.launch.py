@@ -147,7 +147,23 @@ def generate_launch_description():  # pragma: no cover - exercised only with ROS
             "/cmd_vel@geometry_msgs/msg/Twist]gz.msgs.Twist",
             "/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry",
             "/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan",
+            "/tf@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V",
+            "/joint_states@sensor_msgs/msg/JointState[gz.msgs.Model",
         ],
+        parameters=[{"use_sim_time": use_sim_time}],
+        output="screen",
+    )
+
+    # Static map → odom transform so RViz with Fixed Frame=map can
+    # render the odom-frame TF chain (base_link, lidar, etc.) and the
+    # /rag_slam/optimised_path that is published in the map frame.
+    # The demo doesn't run a separate localizer, so map and odom are
+    # treated as coincident at startup.
+    map_to_odom = Node(
+        package="tf2_ros",
+        executable="static_transform_publisher",
+        name="rag_slam_map_to_odom",
+        arguments=["0", "0", "0", "0", "0", "0", "map", "odom"],
         parameters=[{"use_sim_time": use_sim_time}],
         output="screen",
     )
@@ -185,5 +201,5 @@ def generate_launch_description():  # pragma: no cover - exercised only with ROS
 
     return LaunchDescription([
         use_sim_time_arg, world_arg, rviz_arg, teleop_arg, embedder_arg,
-        gazebo, bridge, rag_slam_node, rviz_node, teleop_proc,
+        gazebo, bridge, map_to_odom, rag_slam_node, rviz_node, teleop_proc,
     ])
