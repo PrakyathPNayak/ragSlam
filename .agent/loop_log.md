@@ -576,3 +576,15 @@ Squashed into a single Loop-7 commit.
 - ACT: PoseEdge gained `robust: Literal["none","huber","cauchy"]` and `robust_scale`. Per-edge kernel takes precedence over the legacy global `huber_delta` so odom edges keep plain L2 even when closures are robustified. Default closure kernel in `rag_slam_node` is now Cauchy (k=1.0), exposed via `loop_closure_kernel` / `loop_closure_kernel_scale` ROS params.
 - TEST: 3 new pose-graph tests (Cauchy outlier rejection, Huber outlier rejection, ctor validation). 105/106 pass (1 ROS skip).
 - DEVIL: docstring section "What this is not" updated — robustness claim no longer false. Cauchy IRLS factor `1/(1+(r/k)²)` derivation matches Levenberg/Hartley convention.
+
+## Loop 13 — pipeline integration test
+
+- OBSERVE: 105/106 pass; no integration test exercises MapIngestor → Store → Detector → PoseGraph2D together.
+- ORIENT: highest leverage = test gap on the integrated pipeline; unit tests miss wiring regressions.
+- DECIDE: write `test/test_pipeline_integration.py` walking a synthetic square room.
+- DEVIL:
+  - correctness: closure not guaranteed in toy world → assert pipeline runs cleanly + finite optimised poses, only treat closure as conditional.
+  - scope: doesn't replace live demo verification → still on backlog.
+  - priority: closes a true coverage gap on integration wiring.
+- ACT: added `test/test_pipeline_integration.py` (synthetic square-room lidar, 18-pose loop, Cauchy closure edge). 106/107 pass (1 ROS-only skip).
+- COMMIT: integration test landed.
