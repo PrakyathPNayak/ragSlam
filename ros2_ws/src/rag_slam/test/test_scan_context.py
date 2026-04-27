@@ -158,6 +158,48 @@ class ScanContextEmbedderTests(unittest.TestCase):
             ScanContextEmbedder(max_range=0.0)
         with self.assertRaises(ValueError):
             ScanContextEmbedder(max_range=-5.0)
+        with self.assertRaises(ValueError):
+            ScanContextEmbedder(feature_mode="bogus")
+
+    def test_rich_mode_dim_is_four_times_rings(self) -> None:
+        emb = ScanContextEmbedder(
+            num_rings=20, num_sectors=60, feature_mode="rich"
+        )
+        self.assertEqual(emb.dim, 80)
+        v = emb.embed([5.0] * 360)
+        self.assertEqual(len(v), 80)
+
+    def test_rich_mode_rotation_invariant(self) -> None:
+        emb = ScanContextEmbedder(
+            num_rings=20, num_sectors=60, max_range=10.0, feature_mode="rich"
+        )
+        scan = _corridor_scan(360, half_width=2.0, length=8.0)
+        base = emb.embed(scan)
+        for shift_deg in (6, 30, 90, 180):
+            k = int(shift_deg / 360.0 * len(scan))
+            rotated = _cyclic_shift(scan, k)
+            v = emb.embed(rotated)
+            with self.subTest(shift_deg=shift_deg):
+                self.assertAlmostEqual(
+                    cosine_similarity(base, v), 1.0, places=8
+                )
+
+    def test_rich_mode_distinguishes_distinct_scenes(self) -> None:
+        emb = ScanContextEmbedder(
+            num_rings=20, num_sectors=60, max_range=10.0, feature_mode="rich"
+        )
+        ring_close = _ring_world_scan(360, base_range=2.0)
+        ring_far = _ring_world_scan(360, base_range=8.0)
+        corridor = _corridor_scan(360, half_width=2.0, length=8.0)
+        for a, b in (
+            (ring_close, ring_far),
+            (ring_close, corridor),
+            (ring_far, corridor),
+        ):
+            with self.subTest(a=a[:3], b=b[:3]):
+                self.assertLess(
+                    cosine_similarity(emb.embed(a), emb.embed(b)), 0.95
+                )
 
     def test_empty_scan_returns_zero_vector(self) -> None:
         emb = ScanContextEmbedder(num_rings=8, num_sectors=8)

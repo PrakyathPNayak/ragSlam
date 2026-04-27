@@ -65,8 +65,10 @@ class ScanContextEmbedder(Embedder):
     Parameters
     ----------
     num_rings:
-        Number of radial bins (= output embedding dimension). Higher
-        values are more discriminative but cost more memory.
+        Number of radial bins. With ``feature_mode="ringkey"`` this is
+        also the output embedding dimension; with ``feature_mode="rich"``
+        the output dimension is ``4 * num_rings`` (four per-ring
+        statistics are concatenated).
     num_sectors:
         Number of azimuthal bins. Does **not** affect the output
         dimensionality but does affect rotation-shift granularity.
@@ -74,13 +76,27 @@ class ScanContextEmbedder(Embedder):
         Beams with range strictly greater than this value are clipped to
         the outermost ring. Beams with non-finite or non-positive range
         are dropped (they typically encode "no return").
+    feature_mode:
+        ``"ringkey"`` (default, legacy): per-ring L2 norm only — identical
+        to the original ScanContext ring key. Backwards-compatible with
+        prior callers that assume ``dim == num_rings``.
+
+        ``"rich"``: concatenates four rotation-invariant per-ring
+        statistics — L2 norm, max cell, occupancy fraction, and mean of
+        non-zero cells — for ``dim == 4 * num_rings``. Significantly
+        more discriminative on geometrically symmetric environments
+        (e.g. four landmarks at right angles around the robot) where
+        the bare ring key collapses to score≈1.0 between distinct poses.
     """
+
+    _MODES = ("ringkey", "rich")
 
     def __init__(
         self,
         num_rings: int = 20,
         num_sectors: int = 60,
         max_range: float = 80.0,
+        feature_mode: str = "ringkey",
     ) -> None:
         if num_rings <= 0:
             raise ValueError("num_rings must be positive")
@@ -88,13 +104,19 @@ class ScanContextEmbedder(Embedder):
             raise ValueError("num_sectors must be positive")
         if max_range <= 0.0:
             raise ValueError("max_range must be positive")
+        if feature_mode not in self._MODES:
+            raise ValueError(
+                f"feature_mode must be one of {self._MODES}, got {feature_mode!r}"
+            )
         self._num_rings = num_rings
         self._num_sectors = num_sectors
         self._max_range = max_range
+        self._feature_mode = feature_mode
+        self._features_per_ring = 1 if feature_mode == "ringkey" else 4
 
     @property
     def dim(self) -> int:
-        return self._num_rings
+        return self._num_rings * self._features_per_ring
 
     @property
     def num_rings(self) -> int:
@@ -108,6 +130,10 @@ class ScanContextEmbedder(Embedder):
     def max_range(self) -> float:
         return self._max_range
 
+    @property
+    def feature_mode(self) -> str:
+        return self._feature_mode
+
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
@@ -116,10 +142,35 @@ class ScanContextEmbedder(Embedder):
         if isinstance(observation, str):
             return self._embed_text(observation)
         matrix = self._build_matrix(observation)
-        ring_key = [
-            math.sqrt(sum(v * v for v in row)) for row in matrix
-        ]
-        return _l2_normalize(ring_key)
+        if self._feature_mode == "ringkey":
+            ring_key = [
+                math.sqrt(sum(v * v for v in row)) for row in matrix
+            ]
+            return _l2_normalize(ring_key)
+        # "rich" mode: per-ring [norm, max_cell, occupancy, mean_nonzero].
+        # All four are functions of the row only, so they are invariant
+        # under cyclic shifts of the input ranges (= yaw rotations of
+        # the robot) — same property as the bare ring key, but with
+        # enough discriminative power to separate symmetric scenes.
+        n_sectors = float(self._num_sectors) if self._num_sectors else 1.0
+        out: list[float] = []
+        for row in matrix:
+            sq = 0.0
+            mx = 0.0
+            nz = 0
+            s = 0.0
+            for v in row:
+                if v > 0.0:
+                    sq += v * v
+                    s += v
+                    nz += 1
+                    if v > mx:
+                        mx = v
+            norm = math.sqrt(sq)
+            occ = nz / n_sectors
+            mean_nz = (s / nz) if nz else 0.0
+            out.extend((norm, mx, occ, mean_nz))
+        return _l2_normalize(out)
 
     # ------------------------------------------------------------------
     # Internals
@@ -184,7 +235,7 @@ class ScanContextEmbedder(Embedder):
         """
         payload = text.encode("utf-8")
         out: list[float] = []
-        for i in range(self._num_rings):
+        for i in range(self.dim):
             h = hashlib.blake2b(
                 payload, digest_size=8, salt=b"", person=b"sc_text_"
             )

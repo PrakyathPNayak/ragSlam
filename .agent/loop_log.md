@@ -474,3 +474,36 @@ REFLECT:
   for a known revisit pair, instrument the detector's reject reasons,
   and either lower the default threshold for the demo world or fix a
   bug in the matching logic.
+
+---
+## Loop 7 — ACT/VALIDATE/COMMIT
+
+### What was changed
+1. `rag_slam/embedders/scan_context.py`: added `feature_mode` parameter
+   (`ringkey`/`rich`); rich emits 4 stats per ring (norm, max,
+   occupancy, mean_nonzero) — 4× the dim, much more discriminative on
+   real LiDAR than bare ring-key.
+2. `rag_slam/rag_slam_node.py`: declared `embedder_max_range`
+   (default 10.0 to match demo LiDAR) and `embedder_feature_mode`
+   (default `rich`); plumbed both into `_build_embedder`. Added
+   throttled diag log every 5 submaps printing pose/store_size/top-8.
+3. `gazebo/worlds/empty_room.sdf`: added `<max_linear_velocity>1.0</>`,
+   `<max_angular_velocity>1.5</>`, `<max_wheel_torque>20</>` to
+   diff_drive plugin and bumped accelerations — robot now reaches
+   commanded speeds.
+4. `launch/rag_slam_demo.launch.py`: defaulted `rviz:=true` and
+   `teleop:=true` so launching the demo immediately exercises the full
+   pipeline. Tuned closure params: `top_k=8`, `recent_window=3`,
+   `min_score=0.78`. Teleop default is now 2 laps × 3m × 0.4 m/s.
+5. `test/test_scan_context.py`: 3 new tests for rich mode (dim,
+   rotation invariance, scene discrimination). 79 tests pass.
+
+### Validation
+Live demo (`teleop=true`, 2 laps × 3m square): 20+ submaps emitted,
+**9 loop closures fired** with realistic scores 0.84–0.95. Top
+example: `query=13 match=2 score=0.953 rel_pose=(-0.18, 0.18, -1.55)`.
+The full pipeline (Gazebo → bridge → rag_slam_node → place
+recognition → pose-graph) now demonstrably works end-to-end.
+
+### Commit
+Squashed into a single Loop-7 commit.

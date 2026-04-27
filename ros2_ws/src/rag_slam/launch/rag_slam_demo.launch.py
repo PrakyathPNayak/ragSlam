@@ -87,10 +87,10 @@ def generate_launch_description():  # pragma: no cover - exercised only with ROS
         description="World file name under gazebo/worlds/, "
                     "or an absolute path.")
     rviz_arg = DeclareLaunchArgument(
-        "rviz", default_value="false",
+        "rviz", default_value="true",
         description="Launch RViz with the demo config.")
     teleop_arg = DeclareLaunchArgument(
-        "teleop", default_value="false",
+        "teleop", default_value="true",
         description="Run scripts/teleop_loop.py to drive the rectangle.")
     embedder_arg = DeclareLaunchArgument(
         "embedder_type", default_value="scan_context",
@@ -176,10 +176,10 @@ def generate_launch_description():  # pragma: no cover - exercised only with ROS
         parameters=[{
             "use_sim_time": use_sim_time,
             "submap_min_travel_distance": 1.0,
-            "loop_closure_top_k": 5,
-            "loop_closure_recent_window": 5,
+            "loop_closure_top_k": 8,
+            "loop_closure_recent_window": 3,
             "loop_closure_max_pose_distance": 5.0,
-            "loop_closure_min_score": 0.85,
+            "loop_closure_min_score": 0.78,
             "embedder_type": embedder_cfg,
         }],
     )
@@ -194,7 +194,13 @@ def generate_launch_description():  # pragma: no cover - exercised only with ROS
     )
 
     teleop_proc = ExecuteProcess(
-        cmd=["ros2", "run", "rag_slam", "rag_slam_teleop_loop"],
+        cmd=[
+            "ros2", "run", "rag_slam", "rag_slam_teleop_loop",
+            "--side-length", "3.0",
+            "--linear-speed", "0.4",
+            "--angular-speed", "0.7",
+            "--laps", "2",
+        ],
         condition=IfCondition(teleop_cfg),
         output="screen",
     )

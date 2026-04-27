@@ -19,7 +19,12 @@ from rag_slam.query_engine import QueryEngine
 from rag_slam.rag_store import InMemoryRagStore
 
 
-def _build_embedder(name: str) -> Embedder:
+def _build_embedder(
+    name: str,
+    *,
+    max_range: float = 80.0,
+    feature_mode: str = "ringkey",
+) -> Embedder:
     """Factory used by both the ROS node and unit tests.
 
     Centralising the dispatch here keeps the ROS node thin and gives us
@@ -28,6 +33,8 @@ def _build_embedder(name: str) -> Embedder:
 
     * ``"hash"`` — the loop-1 default, kept for backward compatibility.
     * ``"scan_context"`` — loop-4 rotation-invariant geometric embedder.
+      ``max_range`` and ``feature_mode`` are forwarded; both are ignored
+      for the hash embedder.
 
     Unknown names raise :class:`ValueError`. We do this rather than
     silently falling back so a typo in a launch file becomes a loud
@@ -37,7 +44,9 @@ def _build_embedder(name: str) -> Embedder:
     if key in ("hash", "hash_projection", "hashprojection"):
         return HashProjectionEmbedder(dim=64)
     if key in ("scan_context", "scancontext", "sc"):
-        return ScanContextEmbedder()
+        return ScanContextEmbedder(
+            max_range=max_range, feature_mode=feature_mode
+        )
     raise ValueError(
         f"unknown embedder_type {name!r}; "
         f"expected one of: 'hash', 'scan_context'"
@@ -138,6 +147,8 @@ def main(args: list[str] | None = None) -> None:
             self.declare_parameter("loop_closure_max_pose_distance", 5.0)
             self.declare_parameter("loop_closure_min_score", 0.85)
             self.declare_parameter("embedder_type", "scan_context")
+            self.declare_parameter("embedder_max_range", 10.0)
+            self.declare_parameter("embedder_feature_mode", "rich")
             self.declare_parameter("odom_edge_information", 1.0)
             self.declare_parameter("loop_edge_information", 100.0)
             self.declare_parameter("optimised_path_frame", "map")
@@ -159,7 +170,13 @@ def main(args: list[str] | None = None) -> None:
             )
 
             self._embedder = _build_embedder(
-                str(self.get_parameter("embedder_type").value)
+                str(self.get_parameter("embedder_type").value),
+                max_range=float(
+                    self.get_parameter("embedder_max_range").value
+                ),
+                feature_mode=str(
+                    self.get_parameter("embedder_feature_mode").value
+                ),
             )
             self._store = InMemoryRagStore()
             self._ingestor = MapIngestor(
@@ -241,6 +258,29 @@ def main(args: list[str] | None = None) -> None:
                 return
 
             sid, candidate = self._detector.ingest_submap(submap)
+
+            # Lightweight progress log every 5 submaps so live demos
+            # surface why closures may not be firing (top-k score, pose
+            # distance to best non-recent match) without spamming.
+            if (sid + 1) % 5 == 0:
+                try:
+                    vec = self._embedder.embed(submap.lidar_features)
+                    top = self._store.query(vec, k=8)
+                    diag: list[str] = []
+                    for r in top:
+                        eid = r.entry.id
+                        sp = r.entry.metadata.get("pose")
+                        d = (
+                            f"{((submap.pose[0]-sp[0])**2 + (submap.pose[1]-sp[1])**2) ** 0.5:.2f}"
+                            if sp is not None else "?"
+                        )
+                        diag.append(f"id={eid} s={r.score:.3f} dxy={d}")
+                    self.get_logger().info(
+                        f"submap #{sid} pose={submap.pose} store_size={len(self._store)} "
+                        f"top8=[{' | '.join(diag)}]"
+                    )
+                except Exception as exc:  # pragma: no cover (diagnostic only)
+                    self.get_logger().warn(f"diag log failed: {exc!r}")
 
             # Update the pose graph: every accepted submap is a node;
             # consecutive submaps get an odometry edge derived from

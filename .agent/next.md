@@ -1,34 +1,31 @@
-# Loop 7 seed
+# Loop 8 seed
 
 ## Highest-leverage next problem
-Loop closures never fire on a clean 2-lap drive in the demo world.
-rag_store_size grows monotonically (15 → 33 across two runs) but
-/rag_slam/loop_closures never publishes a single message and the
-optimised_path never gets a non-trivial correction.
+Closures fire but there is **no geometric verification** of matches.
+`rag_slam/loop_closure.py:158` has a TODO:
 
-## Hypotheses to test in OBSERVE
-1. The default scan_context embedder's similarity score for actual
-   revisits in this synthetic world is below the
-   `loop_closure_min_score=0.85` threshold.
-2. `loop_closure_recent_window=5` rejects the candidate because the
-   revisit is closer than 5 submaps away in id space.
-3. `loop_closure_max_pose_distance=5.0` rejects because odom drifted
-   by more than 5m (unlikely on a 3m square but worth checking).
-4. The detector has a bug where match candidates are silently dropped.
+    # TODO(loop-3): replace with feature-based verification (e.g.,
+    # ICP on LiDAR submaps or RANSAC on visual correspondences)
 
-## Plan outline
-- Add (or check existing) instrumentation in
-  `rag_slam.loop_closure.LoopClosureDetector.ingest_submap`: log
-  top_k candidate scores and the reason any candidate is rejected
-  (recent_window / pose_distance / score).
-- Reproduce the demo run with a finer-grained teleop (smaller laps,
-  more revisits) and capture the rejection reasons.
-- Either (a) tune the demo's defaults so loop closures fire on the
-  intended trajectory, or (b) fix a real correctness bug in the
-  detector / embedder if the scores don't behave as designed.
+Today a high cosine score is sufficient — that means a false positive
+on a perceptually similar but geometrically different pose silently
+corrupts the pose graph (priority-1 issue per the agent rubric).
 
-## Constraints
-- Must keep the pure-python import invariant (no ROS imports at
-  module top level for any new code).
-- Must keep all 76 tests green; add tests for any new behaviour.
-- Append-only `.agent/loop_log.md`.
+The closures observed in the loop-7 validation run include
+`query=12 match=2 score=0.857` and `query=10 match=5 score=0.904`
+with `dxy` up to 3.3m — suspiciously generous. Without ICP the
+relative-pose returned is just the odom delta between the two stored
+poses, so closures don't actually correct drift, they only re-affirm
+odom. The optimised path therefore looks identical to raw odom even
+when many closures fire.
+
+## Plan outline for Loop 8
+1. Add a 2-D point-to-point ICP verifier that runs on the LiDAR
+   submap clouds *before* a closure is accepted; rejects if final
+   inlier ratio < threshold or residual > threshold.
+2. Use the ICP solution as the published `rel_pose` so pose-graph
+   actually deforms when an inconsistent loop closes.
+3. Unit tests: synthetic two-scan ICP convergence; rejection on
+   non-overlapping clouds.
+4. Re-run the demo, expect fewer closures but with non-trivial path
+   correction visible in `/rag_slam/optimised_path`.
