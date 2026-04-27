@@ -100,3 +100,80 @@ that's intentional so the simpler API stays available for non-SLAM
 demos, but it should be revisited if we accumulate too many code paths.
 
 **NEXT.** See `.agent/next.md`.
+
+---
+
+## Loop 3 — 2026-04-27 — Gazebo end-to-end smoke test
+
+**OBSERVE.** After loop 2 the algorithm worked on synthetic dataclasses
+but the project had no path from "ros2 launch" to a detected closure.
+The world file was a stub (ground_plane + sun) and there was nothing to
+drive a robot around with.
+
+**ORIENT.** `.agent/next.md` recommended a Gazebo end-to-end smoke test
+as loop 3. The bottleneck for actually *seeing* closures is the
+embedder, not the wiring — but the wiring needs to exist before any
+real embedder is worth integrating, so this loop focused on the wiring
+and called the embedder limitation out explicitly in README + next.md.
+
+**DECIDE.** Followed the recommendation, with one structural choice: do
+not require `launch` / `launch_ros` to import the launch file under
+test. All ROS imports stay inside `generate_launch_description()` so a
+plain-Python structural test can `importlib`-load the file and exercise
+the pure path-resolution helper. The "real" launch-time check is gated
+behind `RAG_SLAM_ENABLE_ROS_TESTS=1`.
+
+**ACT.** Added in this loop:
+- `launch/rag_slam_demo.launch.py` — declares `use_sim_time`, `world`,
+  `rviz`, `teleop` arguments; includes `gazebo_ros`'s `gazebo.launch.py`
+  with the demo world; runs `rag_slam_node` with parameters mirroring
+  `LoopClosureConfig`; conditionally launches RViz and the teleop
+  driver. Exposes a pure helper `_resolve_world_path` for unit testing.
+- `gazebo/worlds/empty_room.world` — fleshed out with four 1 m cubes
+  in red/green/blue/yellow at (-3, 0), (0, 3), (3, 0), (0, -3): the
+  rectangular loop the smoke test drives around.
+- `rag_slam/scripts/teleop_loop.py` — pure-Python `build_segments` /
+  `total_duration` (unit-tested) plus a thin ROS `main()` that
+  publishes `geometry_msgs/Twist` on `/cmd_vel` to walk the rectangle.
+- `setup.py` — install `launch/`, `gazebo/worlds/`, and `rviz/` into
+  the package's `share/` directory; register `rag_slam_teleop_loop` as
+  a console script; bump version to 0.0.3.
+- `package.xml` — add exec_depends on `launch`, `launch_ros`,
+  `gazebo_ros`, `rviz2`; add `<test_depend>launch_testing</test_depend>`;
+  bump version.
+- `test/test_teleop_loop.py` — 6 tests for the segment builder
+  (alternation, durations, multi-lap, total duration, validation,
+  frozen dataclass).
+- `test/test_launch_file.py` — 5 + 1 structural tests: launch file
+  exists, imports without ROS, `_resolve_world_path` correct for
+  default / relative / absolute names, world XML parses and contains
+  ≥4 distinct landmarks.
+- `test/test_integration_ros.py` — opt-in (`RAG_SLAM_ENABLE_ROS_TESTS=1`)
+  test that imports `launch` / `launch_ros` / `ament_index_python` and
+  asserts the launch description declares exactly the four expected
+  arguments. Skips cleanly when ROS is unavailable.
+- `README.md` — new "Try it out" section documenting the Gazebo demo
+  flow and the opt-in integration test, plus a clear note that the
+  default embedder won't produce real closures on raw LiDAR.
+- `__init__.py`, `setup.py`, `package.xml` all bumped to 0.0.3.
+
+**VALIDATE.**
+- `python -m compileall` clean for `rag_slam/`, `test/`, `launch/`.
+- `unittest discover` → 41 tests, 40 OK + 1 skip (the gated ROS test).
+- `python -c "import rag_slam, rag_slam.rag_slam_node, rag_slam.scripts.teleop_loop"`
+  succeeds without any ROS package installed — the invariant holds.
+- World XML parses with `xml.etree.ElementTree`. (First attempt had
+  `--` inside an XML comment — caught by the new `WorldFileTests`,
+  which is exactly why that test exists.)
+
+**REFLECT.** Loop 3 is wiring, not science. The pipeline now exists,
+but anyone who actually runs `ros2 launch rag_slam rag_slam_demo.launch.py`
+with the default `HashProjectionEmbedder` will see zero closures —
+LiDAR ranges hash to uncorrelated vectors across yaw differences. That
+limitation is now flagged in README + the loop-4 seed. Two design wins
+worth keeping: (a) ROS imports stay scoped inside functions, so the
+launch file is unit-testable without ROS; (b) the integration test is
+gated by env var, so adding more ROS surface area in future loops won't
+break the plain-Python contributor flow.
+
+**NEXT.** See `.agent/next.md`.

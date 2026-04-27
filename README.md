@@ -9,9 +9,9 @@ database** rather than as bespoke geometric pipelines.
 Target stack: **ROS 2 (Humble) + Gazebo + RViz**, with a pure-Python core
 that is testable without ROS installed.
 
-> Status: **early scaffold**. Loop 1 of an iterative build. See
-> [`.agent/loop_log.md`](.agent/loop_log.md) for what each loop has done
-> and [`.agent/next.md`](.agent/next.md) for what is planned next.
+> Status: **early scaffold**. See [`.agent/loop_log.md`](.agent/loop_log.md)
+> for what each iteration has done and [`.agent/next.md`](.agent/next.md)
+> for what is planned next.
 
 ## Why another SLAM-with-RAG project?
 
@@ -37,13 +37,17 @@ Full discussion: [`docs/design.md`](docs/design.md).
 
 ```
 ragSlam/
-├── .agent/                 # Agent loop state — bootstrap, log, next-loop seed
-├── docs/                   # Design notes
-├── gazebo/worlds/          # Gazebo world files
-├── rviz/                   # RViz configs
-├── ros2_ws/src/rag_slam/   # ROS 2 ament_python package (the actual code)
-└── pyproject.toml          # Lets the pure-Python core be installed/tested
-                            # without a ROS install
+├── .agent/                      # Agent loop state — bootstrap, log, next-loop seed
+├── docs/                        # Design notes
+├── gazebo/worlds/               # Gazebo world files (loop demo lives here)
+├── rviz/                        # RViz configs
+├── ros2_ws/src/rag_slam/        # ROS 2 ament_python package
+│   ├── rag_slam/                #   pure-Python core + ROS node
+│   │   └── scripts/             #   helper executables (e.g. teleop_loop)
+│   ├── launch/                  #   launch files
+│   └── test/                    #   unit + opt-in integration tests
+└── pyproject.toml               # Lets the pure-Python core install/test
+                                 # without a ROS install
 ```
 
 ## Quickstart (pure-Python core, no ROS required)
@@ -65,9 +69,41 @@ source install/setup.bash
 ros2 run rag_slam rag_slam_node
 ```
 
-The node currently subscribes to `/scan` (`sensor_msgs/LaserScan`) and
-`/odom` (`nav_msgs/Odometry`) and exposes a `/rag_slam/query` service —
-all behavior is still skeletal; see [`.agent/next.md`](.agent/next.md).
+The node subscribes to `/scan` (`sensor_msgs/LaserScan`) and `/odom`
+(`nav_msgs/Odometry`), publishes detected loop closures as
+`geometry_msgs/PoseStamped` on `/rag_slam/loop_closures`, and exposes
+the smoke-test service `/rag_slam/dump_size` (`std_srvs/Trigger`).
+
+## Try it out (Gazebo demo)
+
+The loop-3 demo brings up a small Gazebo world with four
+visually-distinct landmarks placed in a rectangular loop, runs the
+ragSlam node, and (optionally) drives the robot around the loop with a
+non-interactive teleop script so loop closures actually fire.
+
+```bash
+# Terminal A — launch Gazebo + rag_slam_node (+ optionally RViz, teleop)
+ros2 launch rag_slam rag_slam_demo.launch.py rviz:=true teleop:=true
+
+# Terminal B — watch detected closures
+ros2 topic echo /rag_slam/loop_closures
+```
+
+Caveat: the default `HashProjectionEmbedder` is a deterministic hash
+projection — it's enough for the synthetic unit tests, but it will not
+produce meaningful similarity on raw LiDAR ranges across slightly
+different yaws. A real embedder is the most likely follow-up; see
+[`.agent/next.md`](.agent/next.md).
+
+### Opt-in ROS integration test
+
+Most unit tests run without ROS installed. The launch-system smoke test
+is gated behind an environment variable so it doesn't break plain-Python
+contributors:
+
+```bash
+RAG_SLAM_ENABLE_ROS_TESTS=1 python -m unittest discover ros2_ws/src/rag_slam/test
+```
 
 ## License
 
