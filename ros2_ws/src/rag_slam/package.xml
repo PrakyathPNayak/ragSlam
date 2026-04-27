@@ -17,10 +17,17 @@
   <exec_depend>std_srvs</exec_depend>
   <!-- Loop 3: demo launch file pulls these in. They are not required
        for the pure-Python core or for unit tests, only for the Gazebo
-       smoke test. -->
+       smoke test.
+
+       Jazzy migration: ROS 2 Jazzy ships with Gazebo Harmonic
+       (a.k.a. Modern Gazebo / gz-sim) instead of Gazebo Classic, so
+       ``gazebo_ros`` is replaced by ``ros_gz_sim`` (the gz-sim
+       launcher) and ``ros_gz_bridge`` (parameter_bridge for ROS↔gz
+       topic translation). -->
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
-  <exec_depend>gazebo_ros</exec_depend>
+  <exec_depend>ros_gz_sim</exec_depend>
+  <exec_depend>ros_gz_bridge</exec_depend>
   <exec_depend>rviz2</exec_depend>
 
   <test_depend>ament_copyright</test_depend>

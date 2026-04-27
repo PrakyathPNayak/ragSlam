@@ -6,8 +6,8 @@ database. SLAM operations — place recognition, loop closure, semantic
 queries, relocalization — are expressed as **queries against that
 database** rather than as bespoke geometric pipelines.
 
-Target stack: **ROS 2 (Humble) + Gazebo + RViz**, with a pure-Python core
-that is testable without ROS installed.
+Target stack: **ROS 2 (Jazzy) + Gazebo Harmonic + RViz**, with a
+pure-Python core that is testable without ROS installed.
 
 > Status: **early scaffold**. See [`.agent/loop_log.md`](.agent/loop_log.md)
 > for what each iteration has done and [`.agent/next.md`](.agent/next.md)
@@ -60,7 +60,8 @@ python -m unittest discover ros2_ws/src/rag_slam/test
 
 ## Quickstart (ROS 2)
 
-Requires ROS 2 Humble.
+Requires ROS 2 Jazzy (which ships with Gazebo Harmonic / `gz-sim` and
+the `ros_gz_sim` + `ros_gz_bridge` packages).
 
 ```bash
 cd ros2_ws
