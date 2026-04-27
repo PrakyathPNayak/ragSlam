@@ -559,3 +559,9 @@ Squashed into a single Loop-7 commit.
 ## Loop 9 next-up
 - Adaptive scale / Cauchy kernel (smoother fall-off than Huber for hard outliers).
 - Per-edge `kernel` flag so odom edges keep plain L2 even when delta is set globally.
+
+## Loop 10 — QueryEngine test coverage
+- ORIENT: rag_slam/query_engine.py (75 LOC, retrieval brain) had ZERO unit tests despite being on the loop-closure critical path.
+- ACT: created `test/test_query_engine.py` with 7 cases: k<=0 short-circuit, basic top-k ordering, pose-filter drops far entries, lenient pass-through for entries without `pose`, both-args-required gating, over-fetch enough to satisfy k after filtering. Used a stub embedder that passes the input vector through.
+- DEVIL: confirmed no false positives — initially used a wrong `RagStore(dim=...)` API; corrected to `InMemoryRagStore()` + concrete `add()` semantics.
+- RESULT: 93/94 tests pass (1 ROS skip).

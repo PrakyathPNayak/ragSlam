@@ -1,5 +1,7 @@
-# Next Loop (10)
-Robust-kernel polish:
-1. Add per-edge `kernel: Literal["none","huber","cauchy"]` so odom edges always run plain L2.
-2. Add Cauchy variant (`w = 1 / (1 + (r/k)^2)`).
-3. Live-demo verification: confirm `optimised_path` deviates from raw odom precisely when the closure event fires (rosbag record + post-run plot).
+# Next Loop (11)
+1. Either: per-edge `kernel` flag in PoseGraph (Cauchy variant), or
+2. Live demo verification: capture `/rag_slam/optimised_path` vs `/odom`
+   on rosbag during a drive that triggers a closure, plot deviation.
+3. rag_slam_node still has zero unit tests — extract pure-python
+   helpers (e.g. `_scan_to_points` math, ROS-free) into a module that
+   can be tested without the rclpy dependency.
