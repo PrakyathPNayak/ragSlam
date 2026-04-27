@@ -8,6 +8,8 @@ the ``rag_slam`` package remains importable in plain-Python environments
 
 from __future__ import annotations
 
+import math
+
 from rag_slam.embeddings import HashProjectionEmbedder
 from rag_slam.map_ingestor import MapIngestor
 from rag_slam.query_engine import QueryEngine
@@ -55,14 +57,18 @@ def main(args: list[str] | None = None) -> None:
                 "store=InMemoryRagStore"
             )
 
+        # Callback ``msg`` parameters are intentionally untyped: typing
+        # them would require importing nav_msgs/sensor_msgs at module
+        # load time, which breaks ``import rag_slam.rag_slam_node`` in
+        # plain-Python environments (unit tests, CI without ROS).
+
         def _on_odom(self, msg) -> None:  # nav_msgs/Odometry
             p = msg.pose.pose.position
             q = msg.pose.pose.orientation
             # Yaw from quaternion (planar approx).
             siny_cosp = 2.0 * (q.w * q.z + q.x * q.y)
             cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z)
-            import math as _math
-            yaw = _math.atan2(siny_cosp, cosy_cosp)
+            yaw = math.atan2(siny_cosp, cosy_cosp)
             self._last_pose = (p.x, p.y, yaw)
 
         def _on_scan(self, msg) -> None:  # sensor_msgs/LaserScan
