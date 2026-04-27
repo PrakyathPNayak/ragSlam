@@ -565,3 +565,9 @@ Squashed into a single Loop-7 commit.
 - ACT: created `test/test_query_engine.py` with 7 cases: k<=0 short-circuit, basic top-k ordering, pose-filter drops far entries, lenient pass-through for entries without `pose`, both-args-required gating, over-fetch enough to satisfy k after filtering. Used a stub embedder that passes the input vector through.
 - DEVIL: confirmed no false positives — initially used a wrong `RagStore(dim=...)` API; corrected to `InMemoryRagStore()` + concrete `add()` semantics.
 - RESULT: 93/94 tests pass (1 ROS skip).
+
+## Loop 11 — rag_slam_node helper test coverage
+- ORIENT: rag_slam/rag_slam_node.py top-level helpers (_wrap_angle, _relative_pose_2d, _invert_relative_pose_2d) carry every odometry edge and every loop-closure measurement that flows through the ROS node — bug here silently corrupts the graph. Untested.
+- ACT: added `test/test_rag_slam_node_helpers.py` with 9 cases. Notable: a compose test that confirms invert is mathematically the SE(2) inverse (b_in_a ∘ a_in_b = identity).
+- DEVIL: ROS-import safety — node module imports fine without rclpy because all ROS imports stay inside `main()` (verified by importing the helpers from a fresh venv).
+- RESULT: 102/103 tests pass (1 ROS skip).
