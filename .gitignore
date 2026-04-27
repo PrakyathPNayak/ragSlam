@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.egg
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+
+# Build / dist
+build/
+dist/
+install/
+log/
+
+# ROS 2 colcon
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# RAG / vector store artifacts (large, regeneratable)
+data/rag_store/
+*.faiss
+*.index
+*.bin
+*.pkl
+
+# Gazebo logs
+*.gazebo/log
