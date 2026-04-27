@@ -98,6 +98,7 @@ class PipelineIntegrationTests(unittest.TestCase):
 
         last_id: int | None = None
         closures = 0
+        raw_poses: dict[int, tuple[float, float, float]] = {}
 
         for t, pose in enumerate(waypoints):
             ranges, points = _square_lidar(pose[2])
@@ -111,15 +112,16 @@ class PipelineIntegrationTests(unittest.TestCase):
                 continue
             sid, candidate = detector.ingest_submap(submap)
             graph.add_node(sid, submap.pose)
+            raw_poses[sid] = submap.pose
             if last_id is not None:
-                prev = graph.poses().get(last_id)
-                if prev is not None:
+                prev_raw = raw_poses.get(last_id)
+                if prev_raw is not None:
                     rel = (
-                        math.cos(prev[2]) * (submap.pose[0] - prev[0])
-                        + math.sin(prev[2]) * (submap.pose[1] - prev[1]),
-                        -math.sin(prev[2]) * (submap.pose[0] - prev[0])
-                        + math.cos(prev[2]) * (submap.pose[1] - prev[1]),
-                        submap.pose[2] - prev[2],
+                        math.cos(prev_raw[2]) * (submap.pose[0] - prev_raw[0])
+                        + math.sin(prev_raw[2]) * (submap.pose[1] - prev_raw[1]),
+                        -math.sin(prev_raw[2]) * (submap.pose[0] - prev_raw[0])
+                        + math.cos(prev_raw[2]) * (submap.pose[1] - prev_raw[1]),
+                        submap.pose[2] - prev_raw[2],
                     )
                     graph.add_edge(last_id, sid, rel, information=10.0)
             last_id = sid

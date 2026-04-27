@@ -1,1 +1,1 @@
-next: live demo bag verification or expand pose-graph torture tests
+next: tighten pose_graph robustness (ill-conditioned graphs) or add ROS-side smoke test

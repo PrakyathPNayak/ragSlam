@@ -600,3 +600,15 @@ Squashed into a single Loop-7 commit.
   - priority: this is a P1 logic bug (silently wrong loop edges → wrong optimisation) — beats every cosmetic improvement.
 - ACT: edited `loop_closure.py` (swap arguments + comment), added `test_icp_rel_pose_uses_match_in_query_frame` to test_loop_closure.py with physically consistent clouds. 107/108 pass.
 - COMMIT: rel_pose convention fix landed.
+
+## Loop 15 — preserve raw odom for consecutive edge measurements
+
+- OBSERVE: rag_slam_node._on_scan computed odom-edge measurement as `_relative_pose_2d(prev_optimised_pose, raw_curr_pose)` because it pulled prev from `_pose_graph.poses()`. After any closure-induced optimisation, that mixes corrected prev with raw curr → the very next edge encodes the optimisation correction as fake drift.
+- ORIENT: silently wrong odometry edges are P1 (logic bug on a critical path). Pipeline still "runs" but trajectories accumulate spurious offsets between optimise() events.
+- DECIDE: store the raw odom pose for every emitted submap in a `_submap_raw_poses` dict; use it for the consecutive edge instead of the (possibly optimised) graph pose. Mirror the convention in the integration test so future regressions are visible.
+- DEVIL:
+  - correctness: `submap.pose` is set from `self._last_pose` which is updated by `_on_odom` directly from the raw nav_msgs/Odometry pose — never overwritten — so it is the genuine raw signal.
+  - scope: the fix touches both the data structure and the callsite; no other consumer of `_pose_graph.poses()` was depending on the old (wrong) behaviour for odom edges.
+  - priority: same severity as loop 14 (silently wrong edges); fixed in the same week so the trajectory is end-to-end consistent.
+- ACT: added `_submap_raw_poses` dict; updated edge construction; refactored integration test to track raw poses too. 107/108 pass; colcon build green.
+- COMMIT: raw-odom-edge fix landed.

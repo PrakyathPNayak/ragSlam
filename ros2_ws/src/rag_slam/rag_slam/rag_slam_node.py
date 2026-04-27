@@ -209,6 +209,14 @@ def main(args: list[str] | None = None) -> None:
             # Per-submap (id → ROS stamp) so we can re-stamp the path
             # poses after optimisation.
             self._submap_stamps: dict[int, "rclpy.time.Time"] = {}
+            # Raw (un-optimised) odom pose at the time each submap was
+            # emitted. The pose-graph's stored poses get rewritten by
+            # ``optimise()``, so we have to keep the original odom
+            # estimates here to compute consecutive odometry-edge
+            # measurements against the *raw* trajectory rather than a
+            # mix of optimised + raw, which would otherwise inject the
+            # post-closure correction as fake drift on the next edge.
+            self._submap_raw_poses: dict[int, tuple[float, float, float]] = {}
             self._last_submap_id: int | None = None
 
             self._last_pose: tuple[float, float, float] | None = None
@@ -310,13 +318,14 @@ def main(args: list[str] | None = None) -> None:
             # higher-information edge and triggers an optimise.
             self._pose_graph.add_node(sid, submap.pose)
             self._submap_stamps[sid] = msg.header.stamp
+            self._submap_raw_poses[sid] = submap.pose
             if self._last_submap_id is not None:
-                prev_pose = self._pose_graph.poses().get(self._last_submap_id)
-                if prev_pose is not None:
+                prev_raw = self._submap_raw_poses.get(self._last_submap_id)
+                if prev_raw is not None:
                     self._pose_graph.add_edge(
                         self._last_submap_id,
                         sid,
-                        _relative_pose_2d(prev_pose, submap.pose),
+                        _relative_pose_2d(prev_raw, submap.pose),
                         information=self._odom_info,
                     )
             self._last_submap_id = sid
