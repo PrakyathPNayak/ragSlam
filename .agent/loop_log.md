@@ -45,3 +45,58 @@ node is unverified (no ROS install in CI yet); colcon build is left for
 loop 3.
 
 **NEXT.** See `.agent/next.md`.
+
+---
+
+## Loop 2 — 2026-04-27 — loop closure as a retrieval query
+
+**OBSERVE.** Loop 1 left a clean scaffold: `Embedder`/`RagStore` ABCs, in-memory
+defaults, a `MapIngestor` that appends every observation, and a `QueryEngine`
+with a pose-prior filter. ROS node was wired but did nothing beyond
+ingesting raw scans.
+
+**ORIENT.** `.agent/next.md` recommended turning the project's "SLAM as a DB
+query" thesis into something demonstrable, by implementing loop-closure
+detection as a retrieval query plus a thin geometric/temporal sanity check.
+
+**DECIDE.** Followed the recommendation as written. Held alternatives A/B/C
+back for later loops.
+
+**ACT.** Added in this loop:
+- `rag_slam/types.py` — `Submap` and `LoopClosureCandidate` frozen dataclasses.
+- `rag_slam/loop_closure.py` — `LoopClosureConfig` + `LoopClosureDetector`:
+  embeds the descriptor, inserts the submap, queries top-k, drops the
+  recent-id window, drops geometrically implausible matches, requires
+  `min_score`, returns a candidate with a relative pose computed from the
+  two stored poses. TODO marker left for a real feature-based verifier.
+- Extended `MapIngestor` with `maybe_emit_submap` (distance-triggered) and
+  `reset_submap_trigger`. Old per-tick `ingest` API preserved for
+  compatibility.
+- `rag_slam/__init__.py` re-exports the new public types; bumped version to
+  0.0.2.
+- `test/test_loop_closure.py` — 11 new tests covering the cadence trigger
+  (first-call always emits, distance gating, reset, validation), and the
+  detector (no match on first submap, recent-window suppression, end-to-end
+  closure on a synthetic A→B→C→D→A trajectory, geometric filter rejects far
+  matches, min-score threshold, query-yaw-aware relative pose).
+- `rag_slam_node.py` — switched scan path from per-tick ingest to the
+  submap pipeline, owns a `LoopClosureDetector`, declares ROS parameters
+  for all four config knobs, publishes detected closures as
+  `geometry_msgs/PoseStamped` on `/rag_slam/loop_closures` (relative pose
+  in the query submap's local frame; `frame_id="rag_slam/submap_<id>"`).
+
+**VALIDATE.**
+- `python -m compileall` clean.
+- `unittest discover` → 28 tests, all green (17 from loop 1 + 11 new).
+- `import rag_slam.rag_slam_node` still works without ROS installed —
+  the additional `geometry_msgs` import sits inside `main()`.
+
+**REFLECT.** The thesis is now load-bearing: every accepted closure is the
+output of a single store query plus filtering, with no bespoke geometric
+machinery. The honest weak spot is the geometric verifier — currently
+just an L2 pose-prior gate. That's flagged with a TODO and earmarked for
+loop 3+. Ingestor still holds dual APIs (`ingest` and `maybe_emit_submap`);
+that's intentional so the simpler API stays available for non-SLAM
+demos, but it should be revisited if we accumulate too many code paths.
+
+**NEXT.** See `.agent/next.md`.

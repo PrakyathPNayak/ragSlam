@@ -1,57 +1,75 @@
-# Seed for loop 2
+# Seed for loop 3
 
-> Read this first. Then read `.agent/loop_log.md` and `.agent/bootstrap.md`.
-> Then pick **exactly one** focus below. Do not try to do more than one in a
-> single loop.
+> Read this first. Then read `.agent/loop_log.md` (especially the Loop 2
+> entry) and `.agent/bootstrap.md`. Then pick **exactly one** focus.
 
-## Recommended focus for loop 2: "loop closure as a retrieval query"
+## Recommended focus for loop 3: Gazebo end-to-end smoke test
 
-This is the smallest change that turns the scaffold into something
-demonstrably aligned with the project thesis ("SLAM as a DB query").
+Loop 2 made the core algorithm load-bearing. Loop 3's job is to prove it
+runs against actual ROS 2 traffic, not just synthetic dataclasses.
 
 ### Tasks
 
-1. Define a `Submap` dataclass (timestamp, pose estimate, lidar features,
-   optional image features) in `rag_slam/types.py`.
-2. Extend `MapIngestor` to emit `Submap`s on a configurable cadence
-   (every N odom messages or M meters traveled — pick one).
-3. Implement `LoopClosureDetector` in `rag_slam/loop_closure.py`:
-   - Embed the new submap.
-   - Query `RagStore` for top-k nearest neighbors.
-   - Reject candidates whose stored pose is within a "recent" window
-     (avoid trivial self-match).
-   - Geometric verification stub: pose-distance threshold for now, with a
-     TODO for proper feature-based verification.
-   - Return `LoopClosureCandidate(query_id, match_id, score, rel_pose)`.
-4. Unit tests with synthetic submaps that loop back on themselves.
-5. Update `rag_slam_node` to publish detected closures on
-   `/rag_slam/loop_closures` (use `geometry_msgs/PoseStamped` to avoid a
-   custom msg package for now).
+1. Add a `launch/` directory with `rag_slam_demo.launch.py` that:
+   - Starts Gazebo with `gazebo/worlds/empty_room.world` plus a turtlebot3
+     (or any small differential-drive model that's already in `apt`).
+   - Launches `rag_slam_node`.
+   - Optionally launches RViz with the existing `rviz/rag_slam.rviz`.
+2. Flesh out `gazebo/worlds/empty_room.world` with at least 4 visually
+   distinct landmarks placed in a rectangular loop so the robot can drive
+   around and revisit the start.
+3. Add a small `scripts/teleop_loop.py` (no ROS required at import time —
+   spawn a `subprocess` that runs `ros2 topic pub` for a fixed cmd_vel
+   trajectory). Used as a non-interactive way to drive the loop.
+4. Add an integration test (only run when `RAG_SLAM_ENABLE_ROS_TESTS=1`)
+   under `ros2_ws/src/rag_slam/test/test_integration_ros.py` that:
+   - Imports `rclpy`.
+   - Builds and runs the node via `launch_testing` for ~30 s.
+   - Asserts at least one message arrives on `/rag_slam/loop_closures`.
+5. Document the demo flow at the top of `README.md` ("Try it out").
 
-### Out of scope for loop 2
+### Out of scope for loop 3
 
-- Real embedding model.
-- Real vector-store backend (FAISS/etc.).
-- Pose graph optimization — loop 3+.
-- Gazebo integration testing — loop 3+.
+- A real SLAM-quality scan-matcher / ICP (loop 4).
+- Pose-graph optimisation consuming the closures (loop 4+).
+- Real embedding model (loop 5+).
+- A FAISS / Qdrant backend (loop 5+).
 
-## Alternative focuses (pick only if loop-2 author disagrees)
+## Alternative focuses (if loop-3 author disagrees)
 
-- **A: Hierarchical memory.** Add a 2-level (region/global) index to
-  `RagStore`. Higher payoff long-term but no observable behavior change
-  on its own; better as loop 4+.
-- **B: Real embedding backend.** Wire `sentence-transformers` behind the
-  `Embedder` interface, gated by a `pip install .[embeddings]` extra.
-  Heavy dep; defer until there's something to embed end-to-end.
-- **C: CI.** Add a GitHub Actions workflow running the existing unit tests
-  on Python 3.10/3.11. Cheap and worth doing soon, but lower signal than
-  the loop-closure task.
+- **A: Real geometric verifier.** Replace the pose-distance gate in
+  `LoopClosureDetector` with an ICP-style refinement on the stored
+  `lidar_features`. Highest research value but only useful once loop 3
+  is producing real LiDAR data.
+- **B: CI.** Add `.github/workflows/python-tests.yml` running
+  `unittest discover` on Python 3.10 + 3.11. Cheap; do this at the start
+  of loop 3 if there's time.
+- **C: Hierarchical memory.** Add a 2-level (region/global) index in
+  `RagStore`. High payoff long-term; defer until trajectory length is
+  actually a problem.
 
-## Invariants to preserve
+## Invariants to preserve (still)
 
-- The vector-store and embedder MUST stay behind their interfaces; do not
-  let callers import a concrete backend directly.
-- No new runtime deps without updating `pyproject.toml` AND `package.xml`.
-- All new code must come with at least one unit test.
-- `.agent/loop_log.md` must be appended (never overwritten) at the end of
-  the loop.
+- Vector store and embedder stay behind their ABCs; no concrete-backend
+  imports outside the modules that define them.
+- All new code carries at least one test.
+- Pure-Python core MUST keep importing without ROS installed (test it
+  with `python -c "import rag_slam, rag_slam.rag_slam_node"` — both
+  must succeed).
+- New runtime deps require updating both `pyproject.toml` and
+  `package.xml`.
+- `.agent/loop_log.md` is append-only.
+
+## Notes for loop 3
+
+- The `LoopClosureCandidate.rel_pose` field is computed from stored
+  poses only. Once loop 3 produces real LiDAR data, the alternative
+  focus A becomes the right next step instead of more wiring.
+- The current `HashProjectionEmbedder` will not give meaningful
+  similarity on raw LiDAR ranges — two scans of the same place taken at
+  slightly different yaws will hash to uncorrelated vectors. This is
+  fine for the loop-2 unit tests (they replay identical descriptors)
+  but **you will see no closures in Gazebo with the default embedder.**
+  Either accept that for the smoke test (just verify the pipeline runs)
+  or wire in alternative focus B/C from loop 2 (sentence-transformers /
+  CLIP) as part of loop 3.

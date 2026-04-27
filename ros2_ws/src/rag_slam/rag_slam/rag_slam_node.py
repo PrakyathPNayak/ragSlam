@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 
 from rag_slam.embeddings import HashProjectionEmbedder
+from rag_slam.loop_closure import LoopClosureConfig, LoopClosureDetector
 from rag_slam.map_ingestor import MapIngestor
 from rag_slam.query_engine import QueryEngine
 from rag_slam.rag_store import InMemoryRagStore
@@ -19,11 +20,20 @@ from rag_slam.rag_store import InMemoryRagStore
 def main(args: list[str] | None = None) -> None:
     """Spin the ragSlam ROS 2 node.
 
-    The node is intentionally minimal in loop 1: it instantiates the
-    embedder + store + ingestor + query engine, subscribes to ``/scan``
-    and ``/odom``, and ingests every laser scan as a memory entry. A
-    ``Trigger`` service on ``/rag_slam/dump_size`` reports the current
-    store size — a smoke-test hook for end-to-end wiring.
+    Loop 2 wiring:
+
+    * ``/odom`` → cached pose.
+    * ``/scan`` → fed through :class:`MapIngestor.maybe_emit_submap`
+      (distance-triggered) and, when a submap fires, into
+      :class:`LoopClosureDetector.ingest_submap` (which both inserts the
+      submap into the RAG store *and* asks the store whether the
+      observation closes a loop).
+    * Detected closures are published as ``geometry_msgs/PoseStamped`` on
+      ``/rag_slam/loop_closures`` with the *relative* pose in the
+      ``rag_slam/query`` frame. A custom message with both ids is
+      deferred to a future loop.
+    * ``/rag_slam/dump_size`` (``std_srvs/Trigger``) reports store size —
+      smoke-test hook for end-to-end wiring.
     """
 
     try:
@@ -31,30 +41,66 @@ def main(args: list[str] | None = None) -> None:
         from rclpy.node import Node
         from sensor_msgs.msg import LaserScan
         from nav_msgs.msg import Odometry
+        from geometry_msgs.msg import PoseStamped
         from std_srvs.srv import Trigger
     except ImportError as exc:  # pragma: no cover - exercised only without ROS
         raise ImportError(
             "rag_slam_node requires ROS 2 (rclpy + sensor_msgs + nav_msgs + "
-            "std_srvs). Source your ROS 2 workspace before running."
+            "geometry_msgs + std_srvs). Source your ROS 2 workspace before "
+            "running."
         ) from exc
 
     class RagSlamNode(Node):
         def __init__(self) -> None:
             super().__init__("rag_slam_node")
+
+            # Parameters (declared so they can be tuned via launch / CLI).
+            self.declare_parameter("submap_min_travel_distance", 1.0)
+            self.declare_parameter("loop_closure_top_k", 5)
+            self.declare_parameter("loop_closure_recent_window", 5)
+            self.declare_parameter("loop_closure_max_pose_distance", 5.0)
+            self.declare_parameter("loop_closure_min_score", 0.85)
+
+            min_travel = float(
+                self.get_parameter("submap_min_travel_distance").value
+            )
+            cfg = LoopClosureConfig(
+                top_k=int(self.get_parameter("loop_closure_top_k").value),
+                recent_window=int(
+                    self.get_parameter("loop_closure_recent_window").value
+                ),
+                max_pose_distance=float(
+                    self.get_parameter("loop_closure_max_pose_distance").value
+                ),
+                min_score=float(
+                    self.get_parameter("loop_closure_min_score").value
+                ),
+            )
+
             self._embedder = HashProjectionEmbedder(dim=64)
             self._store = InMemoryRagStore()
-            self._ingestor = MapIngestor(self._embedder, self._store)
+            self._ingestor = MapIngestor(
+                self._embedder, self._store, min_travel_distance=min_travel
+            )
             self._query_engine = QueryEngine(self._embedder, self._store)
+            self._detector = LoopClosureDetector(
+                self._embedder, self._store, cfg
+            )
 
             self._last_pose: tuple[float, float, float] | None = None
 
             self.create_subscription(Odometry, "/odom", self._on_odom, 10)
             self.create_subscription(LaserScan, "/scan", self._on_scan, 10)
             self.create_service(Trigger, "/rag_slam/dump_size", self._on_dump_size)
+            self._closure_pub = self.create_publisher(
+                PoseStamped, "/rag_slam/loop_closures", 10
+            )
 
             self.get_logger().info(
-                "rag_slam_node up — embedder=HashProjection(dim=64), "
-                "store=InMemoryRagStore"
+                f"rag_slam_node up — embedder=HashProjection(dim=64), "
+                f"store=InMemoryRagStore, "
+                f"submap_min_travel_distance={min_travel:.2f}m, "
+                f"loop_closure={cfg}"
             )
 
         # Callback ``msg`` parameters are intentionally untyped: typing
@@ -72,9 +118,43 @@ def main(args: list[str] | None = None) -> None:
             self._last_pose = (p.x, p.y, yaw)
 
         def _on_scan(self, msg) -> None:  # sensor_msgs/LaserScan
-            ranges = [r if r == r and r != float("inf") else 0.0 for r in msg.ranges]
+            if self._last_pose is None:
+                # No odometry yet — without a pose we cannot run the
+                # geometric filter, so wait.
+                return
+            ranges = [
+                r if r == r and r != float("inf") else 0.0 for r in msg.ranges
+            ]
             ts = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
-            self._ingestor.ingest(ranges, pose=self._last_pose, timestamp=ts)
+            submap = self._ingestor.maybe_emit_submap(
+                ranges, pose=self._last_pose, timestamp=ts
+            )
+            if submap is None:
+                return
+
+            sid, candidate = self._detector.ingest_submap(submap)
+            if candidate is None:
+                return
+
+            self.get_logger().info(
+                f"loop closure: query={candidate.query_id} match={candidate.match_id} "
+                f"score={candidate.score:.3f} rel_pose={candidate.rel_pose}"
+            )
+
+            pose_msg = PoseStamped()
+            pose_msg.header.stamp = msg.header.stamp
+            # The published pose lives in the query submap's local frame;
+            # downstream consumers can fuse it with the stored query pose
+            # (looked up by id) to recover a world-frame correction.
+            pose_msg.header.frame_id = f"rag_slam/submap_{sid}"
+            rdx, rdy, rdyaw = candidate.rel_pose
+            pose_msg.pose.position.x = rdx
+            pose_msg.pose.position.y = rdy
+            pose_msg.pose.position.z = 0.0
+            # Yaw → quaternion (z-axis only).
+            pose_msg.pose.orientation.z = math.sin(rdyaw / 2.0)
+            pose_msg.pose.orientation.w = math.cos(rdyaw / 2.0)
+            self._closure_pub.publish(pose_msg)
 
         def _on_dump_size(self, _request, response):  # std_srvs/Trigger
             response.success = True
