@@ -52,16 +52,16 @@ class LaunchFileStructureTests(unittest.TestCase):
 
     def test_resolve_world_path_uses_share_for_relative_names(self) -> None:
         module = _load_launch_module()
-        share = "/opt/ros/humble/share/rag_slam"
-        resolved = module._resolve_world_path(share, "empty_room.world")
+        share = "/opt/ros/jazzy/share/rag_slam"
+        resolved = module._resolve_world_path(share, "empty_room.sdf")
         self.assertEqual(
             resolved,
-            os.path.join(share, "gazebo", "worlds", "empty_room.world"),
+            os.path.join(share, "gazebo", "worlds", "empty_room.sdf"),
         )
 
     def test_resolve_world_path_passes_absolute_through(self) -> None:
         module = _load_launch_module()
-        abs_path = "/tmp/elsewhere/my.world"
+        abs_path = "/tmp/elsewhere/my.sdf"
         self.assertEqual(
             module._resolve_world_path("/opt/share", abs_path),
             abs_path,
@@ -72,7 +72,7 @@ class LaunchFileStructureTests(unittest.TestCase):
         share = "/opt/share"
         self.assertEqual(
             module._resolve_world_path(share, None),
-            os.path.join(share, "gazebo", "worlds", "empty_room.world"),
+            os.path.join(share, "gazebo", "worlds", "empty_room.sdf"),
         )
 
 
@@ -84,7 +84,7 @@ class WorldFileTests(unittest.TestCase):
         import xml.etree.ElementTree as ET
 
         world_file = os.path.join(
-            _REPO_ROOT, "gazebo", "worlds", "empty_room.world"
+            _REPO_ROOT, "gazebo", "worlds", "empty_room.sdf"
         )
         tree = ET.parse(world_file)
         # Find every <model> element with a name starting with "landmark_".
@@ -99,6 +99,31 @@ class WorldFileTests(unittest.TestCase):
         names = {m.get("name") for m in landmarks}
         # Names must be unique so visual descriptors differ.
         self.assertEqual(len(names), len(landmarks))
+
+    def test_world_enables_modern_gazebo_systems(self) -> None:
+        """ROS 2 Jazzy uses Gazebo Harmonic, which (unlike Classic) does
+        not enable physics, scene-broadcaster, user-commands or sensors
+        implicitly. A regression that drops any of those plugin entries
+        would silently break the simulation, so we pin them here."""
+        import xml.etree.ElementTree as ET
+
+        world_file = os.path.join(
+            _REPO_ROOT, "gazebo", "worlds", "empty_room.sdf"
+        )
+        tree = ET.parse(world_file)
+        plugin_names = {
+            (p.get("name") or "") for p in tree.iter("plugin")
+        }
+        for required in (
+            "gz::sim::systems::Physics",
+            "gz::sim::systems::SceneBroadcaster",
+            "gz::sim::systems::UserCommands",
+            "gz::sim::systems::Sensors",
+        ):
+            self.assertIn(
+                required, plugin_names,
+                msg=f"world is missing required gz-sim plugin {required!r}",
+            )
 
 
 if __name__ == "__main__":

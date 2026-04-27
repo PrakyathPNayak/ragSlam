@@ -13,6 +13,10 @@ def _world_files() -> list[str]:
     ``ros2_ws/``). We probe two candidate locations because ``colcon``
     invokes ``setup.py`` from the package directory but the test suite
     runs from the repo root.
+
+    Both ``*.sdf`` (Modern Gazebo / ROS 2 Jazzy) and ``*.world``
+    (Gazebo Classic legacy) are picked up so existing custom worlds
+    still install during the migration window.
     """
     candidates = [
         os.path.join("..", "..", "..", "gazebo", "worlds"),  # from package dir
@@ -20,7 +24,10 @@ def _world_files() -> list[str]:
     ]
     for c in candidates:
         if os.path.isdir(c):
-            return sorted(glob.glob(os.path.join(c, "*.world")))
+            files: list[str] = []
+            for ext in ("*.sdf", "*.world"):
+                files.extend(glob.glob(os.path.join(c, ext)))
+            return sorted(files)
     return []
 
 

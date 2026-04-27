@@ -1,17 +1,31 @@
 """Launch ragSlam against a Gazebo simulation.
 
-This launch file is the smoke-test entry point introduced in loop 3. It
-brings up a Gazebo world with four visually-distinct landmarks arranged
-in a rectangular loop, spawns a small differential-drive robot
-(``turtlebot3_burger`` by default), and runs ``rag_slam_node``
-configured for the demo.
+This launch file is the smoke-test entry point introduced in loop 3,
+migrated to ROS 2 Jazzy / Gazebo Harmonic. It brings up a Gazebo world
+with four visually-distinct landmarks arranged in a rectangular loop
+and runs ``rag_slam_node`` configured for the demo.
 
 Why everything is wrapped in a function: the file is parsed by
 ``launch_testing`` at import time, including in environments where ROS
-is not available. The ``ros2_ws`` ROS imports therefore stay inside
+is not available. The ROS imports therefore stay inside
 :func:`generate_launch_description` so the **structural** test
 (``test/test_launch_file.py``) can verify the file is syntactically
 valid without requiring ``rclpy``/``launch`` to be installed.
+
+Migration notes (Humble → Jazzy)
+--------------------------------
+
+* ROS 2 Jazzy ships with **Gazebo Harmonic** (a.k.a. Modern Gazebo /
+  ``gz-sim``); ``gazebo_ros`` (Gazebo Classic) is no longer
+  supported.  The demo therefore uses ``ros_gz_sim``'s
+  ``gz_sim.launch.py`` and passes the world via ``gz_args`` rather
+  than the legacy ``world`` argument.
+* Modern Gazebo does not publish ``/clock`` / ``/cmd_vel`` /
+  ``/odom`` / ``/scan`` directly — those names are bridged from
+  ``gz`` topics by ``ros_gz_bridge``'s ``parameter_bridge``. We start
+  one for the topics the rag_slam_node and the teleop driver expect.
+* World files now use the ``.sdf`` extension (the ``.world`` extension
+  was a Classic convention).
 """
 
 from __future__ import annotations
@@ -22,8 +36,9 @@ import os
 # Pure helpers — exposed at module scope so unit tests can poke at them
 # without invoking the full launch system.
 
-DEFAULT_WORLD_RELATIVE = os.path.join("gazebo", "worlds", "empty_room.world")
+DEFAULT_WORLD_RELATIVE = os.path.join("gazebo", "worlds", "empty_room.sdf")
 DEFAULT_RVIZ_RELATIVE = os.path.join("rviz", "rag_slam.rviz")
+DEFAULT_WORLD_NAME = "empty_room.sdf"
 
 
 def _resolve_world_path(package_share: str, world_arg: str | None) -> str:
@@ -37,7 +52,7 @@ def _resolve_world_path(package_share: str, world_arg: str | None) -> str:
 
     if world_arg and os.path.isabs(world_arg):
         return world_arg
-    name = world_arg or "empty_room.world"
+    name = world_arg or DEFAULT_WORLD_NAME
     return os.path.join(package_share, "gazebo", "worlds", name)
 
 
@@ -54,6 +69,7 @@ def generate_launch_description():  # pragma: no cover - exercised only with ROS
         DeclareLaunchArgument,
         ExecuteProcess,
         IncludeLaunchDescription,
+        OpaqueFunction,
     )
     from launch.conditions import IfCondition
     from launch.launch_description_sources import PythonLaunchDescriptionSource
@@ -67,7 +83,7 @@ def generate_launch_description():  # pragma: no cover - exercised only with ROS
         "use_sim_time", default_value="true",
         description="Use Gazebo /clock as the time source.")
     world_arg = DeclareLaunchArgument(
-        "world", default_value="empty_room.world",
+        "world", default_value=DEFAULT_WORLD_NAME,
         description="World file name under gazebo/worlds/, "
                     "or an absolute path.")
     rviz_arg = DeclareLaunchArgument(
@@ -89,18 +105,51 @@ def generate_launch_description():  # pragma: no cover - exercised only with ROS
     teleop_cfg = LaunchConfiguration("teleop")
     embedder_cfg = LaunchConfiguration("embedder_type")
 
-    # Gazebo with the demo world. We use gazebo_ros' canned launch file
-    # so this works against either Gazebo Classic (Humble) or modern
-    # gz-sim if the user has the corresponding bridge installed.
-    world_path = PathJoinSubstitution(
-        [FindPackageShare("rag_slam"), "gazebo", "worlds", world_cfg]
-    )
-    gazebo = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource([
-            PathJoinSubstitution([FindPackageShare("gazebo_ros"),
-                                  "launch", "gazebo.launch.py"]),
-        ]),
-        launch_arguments={"world": world_path}.items(),
+    # ----- Gazebo (Harmonic) -----
+    #
+    # ``ros_gz_sim``'s ``gz_sim.launch.py`` accepts a single ``gz_args``
+    # string (the args you'd pass to the ``gz sim`` CLI). We resolve
+    # the world path through :func:`_resolve_world_path` at runtime via
+    # an ``OpaqueFunction`` so the user can pass either a bare name
+    # (``empty_room.sdf``) or an absolute path (``/tmp/my.sdf``).
+
+    def _launch_gazebo(context):
+        world_value = world_cfg.perform(context)
+        resolved = _resolve_world_path(pkg_share, world_value)
+        # ``-r`` runs the simulation immediately; ``-v 4`` is verbose
+        # enough to surface plugin-load failures in CI without being
+        # firehose-noisy.
+        gz_args = f"-r -v 4 {resolved}"
+        return [IncludeLaunchDescription(
+            PythonLaunchDescriptionSource([
+                PathJoinSubstitution([
+                    FindPackageShare("ros_gz_sim"),
+                    "launch", "gz_sim.launch.py",
+                ]),
+            ]),
+            launch_arguments={"gz_args": gz_args}.items(),
+        )]
+
+    gazebo = OpaqueFunction(function=_launch_gazebo)
+
+    # ----- ROS ↔ gz topic bridge -----
+    #
+    # The rag_slam_node subscribes to ``/scan`` and ``/odom`` and the
+    # teleop driver publishes ``/cmd_vel``. Modern Gazebo exposes those
+    # on its own transport, so we bridge them through ``parameter_bridge``.
+    # ``/clock`` is bridged so ``use_sim_time:=true`` actually advances.
+    bridge = Node(
+        package="ros_gz_bridge",
+        executable="parameter_bridge",
+        name="rag_slam_gz_bridge",
+        arguments=[
+            "/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock",
+            "/cmd_vel@geometry_msgs/msg/Twist]gz.msgs.Twist",
+            "/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry",
+            "/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan",
+        ],
+        parameters=[{"use_sim_time": use_sim_time}],
+        output="screen",
     )
 
     rag_slam_node = Node(
@@ -124,6 +173,7 @@ def generate_launch_description():  # pragma: no cover - exercised only with ROS
         executable="rviz2",
         name="rviz2",
         arguments=["-d", os.path.join(pkg_share, "rviz", "rag_slam.rviz")],
+        parameters=[{"use_sim_time": use_sim_time}],
         condition=IfCondition(rviz_cfg),
     )
 
@@ -135,5 +185,5 @@ def generate_launch_description():  # pragma: no cover - exercised only with ROS
 
     return LaunchDescription([
         use_sim_time_arg, world_arg, rviz_arg, teleop_arg, embedder_arg,
-        gazebo, rag_slam_node, rviz_node, teleop_proc,
+        gazebo, bridge, rag_slam_node, rviz_node, teleop_proc,
     ])
