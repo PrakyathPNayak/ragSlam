@@ -62,13 +62,19 @@ class RosLaunchSmokeTests(unittest.TestCase):
 
         ld = module.generate_launch_description()
         from launch.actions import DeclareLaunchArgument
-        declared = {
-            a.name for a in ld.entities
+        declared_args = {
+            a.name: a for a in ld.entities
             if isinstance(a, DeclareLaunchArgument)
         }
         self.assertEqual(
-            declared,
+            set(declared_args),
             {"use_sim_time", "world", "rviz", "teleop", "embedder_type"},
+        )
+        # Pin the default — accidentally flipping it back to "hash" would
+        # silently regress the loop-4 demo.
+        self.assertEqual(
+            declared_args["embedder_type"].default_value[0].text,
+            "scan_context",
         )
 
 

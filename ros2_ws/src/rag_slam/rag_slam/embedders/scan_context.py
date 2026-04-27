@@ -149,9 +149,11 @@ class ScanContextEmbedder(Embedder):
         last_sector = self._num_sectors - 1
 
         for j, r in enumerate(ranges):
-            # Drop NaN / inf / non-positive returns. ``r != r`` is the
-            # canonical NaN check that does not require ``math.isnan``.
-            if r != r or r <= 0.0 or r == float("inf") or r == float("-inf"):
+            # Drop NaN, ±inf, and non-positive returns. ``math.isfinite``
+            # rejects both infinities and NaN; the ``r > 0.0`` check
+            # rejects zero / negative ranges, which typically encode
+            # "no return" in a ``LaserScan``.
+            if not math.isfinite(r) or r <= 0.0:
                 continue
 
             # Clip to max_range so out-of-range beams still contribute
