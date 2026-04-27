@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import unittest
 
+from rag_slam.embedders import ScanContextEmbedder
 from rag_slam.embeddings import HashProjectionEmbedder
 from rag_slam.loop_closure import LoopClosureConfig, LoopClosureDetector
 from rag_slam.map_ingestor import MapIngestor
@@ -151,6 +152,135 @@ class LoopClosureDetectorTests(unittest.TestCase):
         rdx, rdy, _ = cand.rel_pose
         self.assertAlmostEqual(rdx, 0.0, places=5)
         self.assertAlmostEqual(rdy, -1.0, places=5)
+
+
+class LoopClosureWithScanContextTests(unittest.TestCase):
+    """End-to-end loop closure using raw 2-D LiDAR scans + ScanContext.
+
+    These tests are the loop-4 acceptance criterion: the detector must
+    correctly close a loop on **raw scan rings** (not hand-crafted
+    descriptors), including when the revisit happens at a different yaw
+    than the first visit. That second case is the failure mode that
+    defeats the bootstrap :class:`HashProjectionEmbedder`.
+    """
+
+    @staticmethod
+    def _scene_scan(
+        scene: str, num_beams: int = 360, yaw_offset: int = 0
+    ) -> list[float]:
+        """Synthesise a 2-D LiDAR scan for one of a few canonical scenes.
+
+        ``yaw_offset`` is in *beam indices* — a cyclic shift of the
+        ranges array, equivalent to rotating the robot in place. This
+        is exactly what would happen if the robot revisits a place
+        facing a different direction than the first visit.
+        """
+        scans = {
+            # Concentric rings at different radii — distinct enough that
+            # ScanContext's ring key clearly separates them.
+            "A": [2.0] * num_beams,
+            "B": [6.0] * num_beams,
+            "C": [10.0] * num_beams,
+            "D": [4.0] * num_beams,
+        }
+        base = list(scans[scene])
+        if yaw_offset:
+            k = yaw_offset % num_beams
+            base = base[k:] + base[:k]
+        return base
+
+    def _make_detector(self, **cfg_overrides) -> LoopClosureDetector:
+        defaults = dict(
+            top_k=5,
+            recent_window=2,
+            max_pose_distance=2.0,
+            min_score=0.95,
+        )
+        defaults.update(cfg_overrides)
+        return LoopClosureDetector(
+            ScanContextEmbedder(num_rings=20, num_sectors=60),
+            InMemoryRagStore(),
+            LoopClosureConfig(**defaults),
+        )
+
+    def test_revisit_with_same_yaw_closes(self) -> None:
+        det = self._make_detector()
+        trajectory = [
+            (0.0, 0.0, 0.0, 0.0, "A"),
+            (1.0, 5.0, 0.0, 0.0, "B"),
+            (2.0, 5.0, 5.0, 0.0, "C"),
+            (3.0, 0.0, 5.0, 0.0, "D"),
+            (4.0, 0.1, 0.1, 0.0, "A"),  # revisit A, same yaw
+        ]
+        ids = []
+        last_cand = None
+        for t, x, y, yaw, scene in trajectory:
+            sm = Submap(
+                timestamp=t,
+                pose=(x, y, yaw),
+                lidar_features=tuple(self._scene_scan(scene)),
+            )
+            sid, cand = det.ingest_submap(sm)
+            ids.append(sid)
+            last_cand = cand
+        self.assertIsNotNone(last_cand)
+        assert last_cand is not None
+        self.assertEqual(last_cand.match_id, ids[0])
+        self.assertGreaterEqual(last_cand.score, 0.95)
+
+    def test_revisit_with_different_yaw_still_closes(self) -> None:
+        """The hard case: same place, *different* heading on the revisit.
+
+        With ``HashProjectionEmbedder`` this would fail (the ranges
+        array is cyclically shifted, so the hash projection produces an
+        uncorrelated vector). With ``ScanContextEmbedder`` the ring key
+        is invariant under cyclic shift, so the closure must still fire.
+        """
+        det = self._make_detector()
+        trajectory = [
+            (0.0, 0.0, 0.0, 0.0, "A", 0),
+            (1.0, 5.0, 0.0, 0.0, "B", 0),
+            (2.0, 5.0, 5.0, 0.0, "C", 0),
+            (3.0, 0.0, 5.0, 0.0, "D", 0),
+            # Robot returns to A after a 90° turn (= 90 beam shift on a
+            # 360-beam scan).
+            (4.0, 0.1, 0.1, math.pi / 2.0, "A", 90),
+        ]
+        ids = []
+        last_cand = None
+        for t, x, y, yaw, scene, shift in trajectory:
+            sm = Submap(
+                timestamp=t,
+                pose=(x, y, yaw),
+                lidar_features=tuple(
+                    self._scene_scan(scene, yaw_offset=shift)
+                ),
+            )
+            sid, cand = det.ingest_submap(sm)
+            ids.append(sid)
+            last_cand = cand
+        self.assertIsNotNone(
+            last_cand,
+            msg="ScanContext should close the loop despite the yaw change",
+        )
+        assert last_cand is not None
+        self.assertEqual(last_cand.match_id, ids[0])
+        self.assertGreaterEqual(last_cand.score, 0.99)
+
+    def test_distinct_scenes_do_not_close(self) -> None:
+        """A different scene visited near A must not falsely close to A."""
+        det = self._make_detector(min_score=0.99, recent_window=0)
+        det.ingest_submap(
+            Submap(0.0, (0.0, 0.0, 0.0),
+                   tuple(self._scene_scan("A")))
+        )
+        # Visit B near A — geometric filter would let it through, but
+        # the descriptors are very different.
+        _, cand = det.ingest_submap(
+            Submap(1.0, (0.5, 0.5, 0.0),
+                   tuple(self._scene_scan("B")))
+        )
+        self.assertIsNone(cand)
 
 
 if __name__ == "__main__":

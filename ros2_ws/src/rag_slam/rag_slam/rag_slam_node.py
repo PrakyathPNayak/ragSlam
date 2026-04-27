@@ -10,11 +10,37 @@ from __future__ import annotations
 
 import math
 
-from rag_slam.embeddings import HashProjectionEmbedder
+from rag_slam.embeddings import Embedder, HashProjectionEmbedder
+from rag_slam.embedders import ScanContextEmbedder
 from rag_slam.loop_closure import LoopClosureConfig, LoopClosureDetector
 from rag_slam.map_ingestor import MapIngestor
 from rag_slam.query_engine import QueryEngine
 from rag_slam.rag_store import InMemoryRagStore
+
+
+def _build_embedder(name: str) -> Embedder:
+    """Factory used by both the ROS node and unit tests.
+
+    Centralising the dispatch here keeps the ROS node thin and gives us
+    a single place to test the parameter wiring without spinning up
+    rclpy. ``name`` matches a (case-insensitive) embedder kind:
+
+    * ``"hash"`` — the loop-1 default, kept for backward compatibility.
+    * ``"scan_context"`` — loop-4 rotation-invariant geometric embedder.
+
+    Unknown names raise :class:`ValueError`. We do this rather than
+    silently falling back so a typo in a launch file becomes a loud
+    startup failure.
+    """
+    key = name.strip().lower()
+    if key in ("hash", "hash_projection", "hashprojection"):
+        return HashProjectionEmbedder(dim=64)
+    if key in ("scan_context", "scancontext", "sc"):
+        return ScanContextEmbedder()
+    raise ValueError(
+        f"unknown embedder_type {name!r}; "
+        f"expected one of: 'hash', 'scan_context'"
+    )
 
 
 def main(args: list[str] | None = None) -> None:
@@ -60,6 +86,7 @@ def main(args: list[str] | None = None) -> None:
             self.declare_parameter("loop_closure_recent_window", 5)
             self.declare_parameter("loop_closure_max_pose_distance", 5.0)
             self.declare_parameter("loop_closure_min_score", 0.85)
+            self.declare_parameter("embedder_type", "scan_context")
 
             min_travel = float(
                 self.get_parameter("submap_min_travel_distance").value
@@ -77,7 +104,9 @@ def main(args: list[str] | None = None) -> None:
                 ),
             )
 
-            self._embedder = HashProjectionEmbedder(dim=64)
+            self._embedder = _build_embedder(
+                str(self.get_parameter("embedder_type").value)
+            )
             self._store = InMemoryRagStore()
             self._ingestor = MapIngestor(
                 self._embedder, self._store, min_travel_distance=min_travel
@@ -97,7 +126,8 @@ def main(args: list[str] | None = None) -> None:
             )
 
             self.get_logger().info(
-                f"rag_slam_node up — embedder=HashProjection(dim=64), "
+                f"rag_slam_node up — embedder={type(self._embedder).__name__}"
+                f"(dim={self._embedder.dim}), "
                 f"store=InMemoryRagStore, "
                 f"submap_min_travel_distance={min_travel:.2f}m, "
                 f"loop_closure={cfg}"

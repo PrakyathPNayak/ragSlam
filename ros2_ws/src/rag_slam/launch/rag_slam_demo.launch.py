@@ -76,11 +76,18 @@ def generate_launch_description():  # pragma: no cover - exercised only with ROS
     teleop_arg = DeclareLaunchArgument(
         "teleop", default_value="false",
         description="Run scripts/teleop_loop.py to drive the rectangle.")
+    embedder_arg = DeclareLaunchArgument(
+        "embedder_type", default_value="scan_context",
+        description="Which Embedder to instantiate. "
+                    "'hash' = bootstrap HashProjectionEmbedder; "
+                    "'scan_context' = rotation-invariant geometric "
+                    "embedder (loop-4 default).")
 
     use_sim_time = LaunchConfiguration("use_sim_time")
     world_cfg = LaunchConfiguration("world")
     rviz_cfg = LaunchConfiguration("rviz")
     teleop_cfg = LaunchConfiguration("teleop")
+    embedder_cfg = LaunchConfiguration("embedder_type")
 
     # Gazebo with the demo world. We use gazebo_ros' canned launch file
     # so this works against either Gazebo Classic (Humble) or modern
@@ -108,6 +115,7 @@ def generate_launch_description():  # pragma: no cover - exercised only with ROS
             "loop_closure_recent_window": 5,
             "loop_closure_max_pose_distance": 5.0,
             "loop_closure_min_score": 0.85,
+            "embedder_type": embedder_cfg,
         }],
     )
 
@@ -126,6 +134,6 @@ def generate_launch_description():  # pragma: no cover - exercised only with ROS
     )
 
     return LaunchDescription([
-        use_sim_time_arg, world_arg, rviz_arg, teleop_arg,
+        use_sim_time_arg, world_arg, rviz_arg, teleop_arg, embedder_arg,
         gazebo, rag_slam_node, rviz_node, teleop_proc,
     ])

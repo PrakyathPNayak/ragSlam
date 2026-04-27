@@ -1,57 +1,61 @@
-# Seed for loop 4
+# Seed for loop 5
 
-> Read this first. Then read `.agent/loop_log.md` (especially the Loop 3
+> Read this first. Then read `.agent/loop_log.md` (especially the Loop 4
 > entry) and `.agent/bootstrap.md`. Then pick **exactly one** focus.
 
-## Recommended focus for loop 4: real perceptual embedder
+## Recommended focus for loop 5: pose-graph optimisation
 
-After loop 3 the wiring runs end-to-end, but the default
-`HashProjectionEmbedder` produces uncorrelated vectors for the same
-place observed at slightly different yaws. The Gazebo demo therefore
-**runs** but does not **work**: zero closures fire. Fixing this is the
-highest-signal next step.
+After loop 4 the detector reliably reports loop-closure candidates
+(rotation-invariant ring keys, ScanContext default, +18 tests pinning
+the contract). The candidates currently go nowhere — they're published
+on `/rag_slam/loop_closures` and forgotten. A SLAM system that detects
+closures but never *uses* them isn't actually correcting drift.
+
+Loop 5's job is to consume those candidates into a 2-D pose graph and
+publish the optimised trajectory.
 
 ### Tasks
 
-1. Add a new module `rag_slam/embedders/` with an
-   `M2DP`-style or `ScanContext`-style geometric embedder for
-   2D LiDAR scans (planar, rotation-invariant by construction). Keep
-   the implementation NumPy-only — no torch, no model downloads.
-2. Wire it behind the existing `Embedder` ABC. Choose by ROS parameter
-   `embedder_type` in `rag_slam_node` (`"hash"` keeps the loop-3
-   default for backward compat; `"scan_context"` selects the new one).
-3. Unit tests with synthetic 2D scans:
-   - Identical scans → cosine similarity ≈ 1.
-   - Same scan rotated → cosine similarity ≈ 1 (this is the rotation
-     invariance check; mandatory).
-   - Random scans → cosine similarity << 1.
-4. Re-record `test/test_loop_closure.py`'s synthetic A→B→C→D→A test to
-   use raw scan rings instead of hand-crafted descriptors, and verify
-   it still passes.
-5. Update README "Try it out" to drop the no-closures caveat and to
-   document `embedder_type`.
+1. Add `rag_slam/pose_graph.py` with a small Gauss-Newton optimiser:
+   - `add_node(id, pose)` / `add_edge(a, b, rel_pose, info)`
+   - `optimise(max_iters=10) -> dict[id, pose]`
+   - Pure Python (no g2o/gtsam dep). Numpy is OK now if needed —
+     declare it explicitly in `pyproject.toml` *and* `package.xml`.
+2. Wire it into `rag_slam_node`:
+   - Every accepted submap → `add_node`.
+   - Consecutive submaps → `add_edge` (odometry edge, low info weight).
+   - Each `LoopClosureCandidate` → `add_edge` (loop edge, high info
+     weight) and trigger an optimisation step.
+3. Publish the optimised trajectory on `/rag_slam/optimised_path`
+   (`nav_msgs/Path`).
+4. Unit tests:
+   - Two-node toy graph with a known closure → optimiser converges to
+     the closed-loop pose.
+   - Square trajectory with deliberate drift on the last edge + one
+     closure → optimised poses snap back near ground truth.
+5. Update README "Try it out" with the new `/rag_slam/optimised_path`
+   topic.
 
-### Out of scope for loop 4
+### Out of scope for loop 5
 
-- Visual / CLIP / sentence-transformers embedders (loop 5+).
-- Pose-graph optimisation that consumes accepted closures (loop 5+).
-- Hierarchical memory.
+- Visual / CLIP embedders (loop 6+).
+- Hierarchical memory (loop 6+).
+- 3-D pose graphs (we're 2-D throughout the codebase).
 - A FAISS / Qdrant backend.
-- A real `launch_testing` harness that runs the node for 30 s — defer
-  until CI has Gazebo available.
+- A real `launch_testing` harness — defer until CI has Gazebo.
 
-## Alternative focuses (pick only if loop-4 author disagrees)
+## Alternative focuses (pick only if loop-5 author disagrees)
 
 - **A: CI on Python 3.10/3.11.** Add `.github/workflows/python-tests.yml`
-  running `unittest discover` on Linux. Cheap; low risk; do this in
-  parallel with loop 4 if there's spare time.
-- **B: Pose-graph optimisation.** Consume `LoopClosureCandidate` into a
-  small `g2o`/`gtsam`-style optimiser. Higher long-term value but
-  pointless until closures actually fire — needs loop 4 first.
-- **C: launch_testing harness.** Replace the env-gated stub in
-  `test/test_integration_ros.py` with a real `launch_testing` test that
-  brings up Gazebo for ~30 s. Requires CI with Gazebo, which we don't
-  have today.
+  running `unittest discover` on Linux. Cheap; could ship alongside
+  loop 5 with no conflict.
+- **B: Full Scan-Context column-shift matching.** Replace the cosine
+  score on ring keys with the proper Scan-Context distance (per-sector
+  alignment search). Higher precision; requires extending the
+  `Embedder` ABC with a `score(a, b)` API or splitting "embedder" from
+  "scorer".
+- **C: Learned embedder.** Sentence-transformers for textual queries
+  via `QueryEngine`. Adds a heavy optional dep — wrap in `extras_require`.
 
 ## Invariants to preserve (still)
 
@@ -60,22 +64,31 @@ highest-signal next step.
 - All new code carries at least one test.
 - Pure-Python core MUST keep importing without ROS installed (test it
   with `python -c "import rag_slam, rag_slam.rag_slam_node,
-  rag_slam.scripts.teleop_loop"` — all three must succeed).
+  rag_slam.scripts.teleop_loop, rag_slam.embedders"` — all four must
+  succeed).
 - New runtime deps require updating both `pyproject.toml` and
-  `package.xml`. NumPy is already an implicit dep but should be made
-  explicit if loop 4 introduces it.
+  `package.xml`.
 - `.agent/loop_log.md` is append-only.
+- `_build_embedder` must keep raising `ValueError` on unknown names —
+  silent fall-through hides launch-file typos.
 
-## Notes for loop 4
+## Notes for loop 5
 
-- `LoopClosureDetector._descriptor_for(submap)` already concatenates
-  `lidar_features` + optional `image_features` into one tuple before
-  embedding. The new embedder should accept that tuple shape unchanged
-  to avoid touching the detector.
-- The `MapIngestor.maybe_emit_submap` API takes raw lidar features —
-  the `rag_slam_node._on_scan` callback currently passes the raw range
-  array. With Scan-Context-style embedders that's what you want; no
-  preprocessing needed in the node.
-- The opt-in integration test is the right place to add a "after N
-  laps, ≥1 closure was published" assertion once the new embedder
-  lands and the harness can drive Gazebo.
+- `LoopClosureCandidate` already carries `query_id`, `match_id`,
+  `score`, and `rel_pose` — exactly the fields a pose-graph edge
+  needs. Information matrix can be derived from `score` (e.g.
+  `info ~ score² · I_3`).
+- The store records each submap's pose as metadata. For optimisation
+  we'll need to *update* those poses post-optimisation; consider
+  whether to mutate `MemoryEntry.metadata` in place or to keep the
+  pose graph as the source of truth and the store as a cache.
+- The current `recent_window` filter inside `LoopClosureDetector`
+  means consecutive submaps never match each other via the closure
+  channel; odometry edges therefore must be added through a different
+  code path (the node itself, on submap ingest).
+- `ScanContextEmbedder` is rotation-invariant but **not**
+  translation-tolerant — small lateral offsets at the same place still
+  yield slightly different ring keys. That's OK for closures (the
+  pose-distance gate already screens translations) but means loop 5's
+  toy test should not assume embeddings are identical for
+  near-but-not-exact revisits.

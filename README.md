@@ -79,7 +79,11 @@ the smoke-test service `/rag_slam/dump_size` (`std_srvs/Trigger`).
 The loop-3 demo brings up a small Gazebo world with four
 visually-distinct landmarks placed in a rectangular loop, runs the
 ragSlam node, and (optionally) drives the robot around the loop with a
-non-interactive teleop script so loop closures actually fire.
+non-interactive teleop script so loop closures actually fire. The
+default embedder is the loop-4
+[Scan-Context-style](#embedders) rotation-invariant geometric embedder,
+so closures fire even when the robot revisits a place facing a
+different direction than the first visit.
 
 ```bash
 # Terminal A — launch Gazebo + rag_slam_node (+ optionally RViz, teleop)
@@ -89,11 +93,18 @@ ros2 launch rag_slam rag_slam_demo.launch.py rviz:=true teleop:=true
 ros2 topic echo /rag_slam/loop_closures
 ```
 
-Caveat: the default `HashProjectionEmbedder` is a deterministic hash
-projection — it's enough for the synthetic unit tests, but it will not
-produce meaningful similarity on raw LiDAR ranges across slightly
-different yaws. A real embedder is the most likely follow-up; see
-[`.agent/next.md`](.agent/next.md).
+### Embedders
+
+The node exposes an `embedder_type` parameter:
+
+| value | description |
+| --- | --- |
+| `scan_context` (default) | Loop-4 rotation-invariant geometric embedder. Bins the LiDAR sweep into a ring × sector matrix and outputs the row-wise L2-norm "ring key". Robust to yaw changes by construction. |
+| `hash` | Loop-1 BLAKE2b hash projection. Deterministic and offline, but its output for a single place changes when the robot's yaw changes — closures fire only on near-perfect re-traversals. Kept for backward compatibility. |
+
+```bash
+ros2 launch rag_slam rag_slam_demo.launch.py embedder_type:=hash
+```
 
 ### Opt-in ROS integration test
 

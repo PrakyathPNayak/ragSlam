@@ -2,7 +2,7 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>rag_slam</name>
-  <version>0.0.3</version>
+  <version>0.0.4</version>
   <description>SLAM expressed as queries against a Retrieval-Augmented Generation database.</description>
 
   <maintainer email="noreply@example.com">ragSlam authors</maintainer>

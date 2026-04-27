@@ -40,8 +40,9 @@ def _rviz_files() -> list[str]:
 
 setup(
     name=package_name,
-    version="0.0.3",
-    packages=[package_name, package_name + ".scripts"],
+    version="0.0.4",
+    packages=[package_name, package_name + ".scripts",
+              package_name + ".embedders"],
     data_files=[
         ("share/ament_index/resource_index/packages",
             ["resource/" + package_name]),

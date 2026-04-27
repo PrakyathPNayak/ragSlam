@@ -68,7 +68,7 @@ class RosLaunchSmokeTests(unittest.TestCase):
         }
         self.assertEqual(
             declared,
-            {"use_sim_time", "world", "rviz", "teleop"},
+            {"use_sim_time", "world", "rviz", "teleop", "embedder_type"},
         )
 
 

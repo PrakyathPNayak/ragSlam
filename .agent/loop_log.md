@@ -177,3 +177,89 @@ gated by env var, so adding more ROS surface area in future loops won't
 break the plain-Python contributor flow.
 
 **NEXT.** See `.agent/next.md`.
+
+---
+
+## Loop 4 — 2026-04-27 — Rotation-invariant Scan-Context embedder
+
+**OBSERVE.** After loop 3 the demo *ran* but did not *work*: the
+`HashProjectionEmbedder` produces uncorrelated vectors for the same
+place observed at different yaws, so any robot revisiting a landmark
+after a turn — which is what happens on a rectangular loop — would not
+trigger a closure.
+
+**ORIENT.** `.agent/next.md` (loop-4 seed) prescribed a Scan-Context-style
+embedder: bin the sweep into a ring × sector matrix and summarise
+*row-wise* (radial) so cyclic shifts in azimuth — the algebraic
+expression of a yaw rotation — leave the descriptor unchanged. Pure
+Python, no model downloads, no NumPy.
+
+**DECIDE.** Followed the recommendation. One deviation from the seed:
+the seed left it ambiguous whether "hash" stays the default. The whole
+point of loop 4 is to make the demo work, so I made `scan_context` the
+node's default and kept `hash` selectable via `embedder_type:=hash` for
+backward compat. The launch file's default also points to
+`scan_context`, so `ros2 launch rag_slam rag_slam_demo.launch.py` does
+the right thing out of the box.
+
+**ACT.** Added in this loop:
+- `rag_slam/embedders/scan_context.py` — `ScanContextEmbedder`. Bins
+  ranges into a `num_rings × num_sectors` matrix (max-range per cell),
+  outputs row-wise L2-norm ring key, L2-normalised. Pure Python, no
+  numpy dep. Handles NaN / inf / non-positive returns. String inputs
+  fall back to a BLAKE2b hash projection so the `Embedder` ABC's
+  contract still holds for textual queries.
+- `rag_slam/embedders/__init__.py` — package init re-exporting the new
+  embedder.
+- `rag_slam/rag_slam_node.py` — added `embedder_type` ROS parameter and
+  `_build_embedder(name)` factory; default is `scan_context`. Factory
+  raises `ValueError` on unknown names so launch-file typos fail loud.
+- `launch/rag_slam_demo.launch.py` — exposed `embedder_type` as a
+  launch argument (default `scan_context`).
+- `setup.py` adds `rag_slam.embedders` to the packages list. Version
+  bumped to 0.0.4 across `__init__.py`, `setup.py`, `package.xml`.
+- `test/test_scan_context.py` — 10 tests including the mandatory
+  rotation-invariance check (cyclic-shift the input by 6°, 30°, 90°,
+  180° — all must produce cosine ≈ 1.0), plus identical-scans cosine,
+  structurally-different-scans decorrelate, NaN/inf handling, beyond-
+  max-range clipping, string fallback, validation, empty-scan no-NaN.
+- `test/test_loop_closure.py` — added `LoopClosureWithScanContextTests`:
+  drives the A→B→C→D→A trajectory using *raw* synthetic 2-D scans (not
+  hand-crafted descriptors), with two cases: revisit-with-same-yaw
+  closes, and revisit-with-90°-yaw-shift *also* closes. The latter is
+  the case that breaks `HashProjectionEmbedder` and is the loop-4
+  acceptance criterion.
+- `test/test_build_embedder.py` — pins the factory dispatch behaviour
+  (case-insensitive aliases, ValueError on typos, error message
+  mentions valid choices).
+- `test/test_integration_ros.py` — updated the expected-arg set to
+  include `embedder_type`.
+- `README.md` — dropped the loop-3 "no real closures" caveat, added an
+  Embedders table documenting `embedder_type` (`scan_context` default,
+  `hash` for backward compat).
+
+**VALIDATE.**
+- `python -m compileall` clean for `rag_slam/`, `test/`, `launch/`.
+- `unittest discover` → 59 tests, 58 OK + 1 skip (the gated ROS test).
+  That's +18 net tests over loop 3 (10 ScanContext + 5 build_embedder
+  + 3 ScanContext-based loop closure).
+- `python -c "import rag_slam, rag_slam.rag_slam_node,
+  rag_slam.scripts.teleop_loop, rag_slam.embedders"` succeeds without
+  ROS — the invariant holds.
+- Mandatory rotation-invariance check passes at 8 decimal places for
+  shifts of 6°, 30°, 90°, 180°. The 6° case is intentionally narrower
+  than one sector width (= 6° at `num_sectors=60`) to stress the
+  binning robustness.
+
+**REFLECT.** Two design choices worth keeping. (a) The embedder is a
+package, not a flat module, so future siblings (CLIP, sentence-transformers,
+M2DP) drop in without restructuring. (b) `_build_embedder` is plain
+Python, separated out so it's unit-testable without rclpy — typo
+detection at startup would otherwise require launching the node. The
+ring-key embedding is intentionally simple (1-D, no FFT, no histograms);
+when we want translation-tolerance for relocalization across larger
+gaps, the next move is either the full Scan-Context column-shift
+matching (breaks the simple Embedder ABC — needs a `score(a, b)` API)
+or a learned descriptor.
+
+**NEXT.** See `.agent/next.md`.
