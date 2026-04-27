@@ -571,3 +571,8 @@ Squashed into a single Loop-7 commit.
 - ACT: added `test/test_rag_slam_node_helpers.py` with 9 cases. Notable: a compose test that confirms invert is mathematically the SE(2) inverse (b_in_a ∘ a_in_b = identity).
 - DEVIL: ROS-import safety — node module imports fine without rclpy because all ROS imports stay inside `main()` (verified by importing the helpers from a fresh venv).
 - RESULT: 102/103 tests pass (1 ROS skip).
+
+## Loop 12 — per-edge robust kernels (Huber + Cauchy)
+- ACT: PoseEdge gained `robust: Literal["none","huber","cauchy"]` and `robust_scale`. Per-edge kernel takes precedence over the legacy global `huber_delta` so odom edges keep plain L2 even when closures are robustified. Default closure kernel in `rag_slam_node` is now Cauchy (k=1.0), exposed via `loop_closure_kernel` / `loop_closure_kernel_scale` ROS params.
+- TEST: 3 new pose-graph tests (Cauchy outlier rejection, Huber outlier rejection, ctor validation). 105/106 pass (1 ROS skip).
+- DEVIL: docstring section "What this is not" updated — robustness claim no longer false. Cauchy IRLS factor `1/(1+(r/k)²)` derivation matches Levenberg/Hartley convention.

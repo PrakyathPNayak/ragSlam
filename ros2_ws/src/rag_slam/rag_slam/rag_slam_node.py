@@ -153,6 +153,8 @@ def main(args: list[str] | None = None) -> None:
             self.declare_parameter("loop_edge_information", 100.0)
             self.declare_parameter("optimised_path_frame", "map")
             self.declare_parameter("pose_graph_huber_delta", 1.0)
+            self.declare_parameter("loop_closure_kernel", "cauchy")
+            self.declare_parameter("loop_closure_kernel_scale", 1.0)
 
             min_travel = float(
                 self.get_parameter("submap_min_travel_distance").value
@@ -330,12 +332,18 @@ def main(args: list[str] | None = None) -> None:
             # *query* pose expressed in the *match* frame, which is
             # the inverse of the rel_pose the detector returns).
             inv = _invert_relative_pose_2d(candidate.rel_pose)
+            kernel = str(self.get_parameter("loop_closure_kernel").value)
+            kernel_scale = float(
+                self.get_parameter("loop_closure_kernel_scale").value
+            )
             try:
                 self._pose_graph.add_edge(
                     candidate.match_id,
                     candidate.query_id,
                     inv,
                     information=self._loop_info,
+                    robust=kernel,
+                    robust_scale=kernel_scale,
                 )
             except KeyError:
                 # Either node fell out of the graph (shouldn't happen,

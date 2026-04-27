@@ -58,10 +58,11 @@ iterate until the squared-norm of ``δx`` drops below ``tol`` or
 What this is *not*
 ~~~~~~~~~~~~~~~~~~
 
-* Robust. There is no Huber / Cauchy / DCS — a single bad closure can
-  pull the whole trajectory. The detector's ``min_score`` and
-  ``max_pose_distance`` gates are still the only protection. This is
-  documented and intentional for loop 5.
+* Robust. There is no DCS or switchable constraints, but per-edge
+  Huber and Cauchy kernels are supported (set ``robust="huber"`` or
+  ``"cauchy"`` on the loop-closure edges; odometry should stay
+  ``"none"``). The detector's ``min_score``, ``max_pose_distance``
+  and ICP gates remain the first line of defence.
 * Sparse. We build a dense :math:`3N × 3N` Hessian. Fine up to a few
   hundred nodes; if we ever ship a big-map demo we'll need to swap in
   a sparse solve (Cholesky on banded matrices, or just adopt scipy /
@@ -88,12 +89,31 @@ class PoseEdge:
     frame*. ``information`` is a scalar weight (a diagonal information
     matrix proportional to identity). Higher = more confident — loop
     closures should dominate odometry edges.
+
+    ``robust`` selects a per-edge robust loss applied during
+    :meth:`PoseGraph2D.optimise`. ``"none"`` (default) keeps the plain
+    L2 quadratic — appropriate for trustworthy odometry edges. Loop
+    closures should pass ``"huber"`` or ``"cauchy"`` so a single bad
+    match cannot pull the whole trajectory. ``robust_scale`` is the
+    kernel's residual threshold (in metres / radians on the
+    weighted-residual norm); below the threshold the cost is
+    effectively quadratic, above it the kernel down-weights the edge.
     """
 
     a: int
     b: int
     measurement: Pose2D
     information: float = 1.0
+    robust: str = "none"
+    robust_scale: float = 1.0
+
+    def __post_init__(self) -> None:
+        if self.robust not in ("none", "huber", "cauchy"):
+            raise ValueError(
+                f"robust must be 'none', 'huber', or 'cauchy', got {self.robust!r}"
+            )
+        if self.robust_scale <= 0.0:
+            raise ValueError("robust_scale must be > 0")
 
 
 def _wrap_angle(a: float) -> float:
@@ -180,8 +200,16 @@ class PoseGraph2D:
         b: int,
         measurement: Pose2D,
         information: float = 1.0,
+        robust: str = "none",
+        robust_scale: float = 1.0,
     ) -> None:
-        """Add a relative-pose constraint ``a → b``."""
+        """Add a relative-pose constraint ``a → b``.
+
+        ``robust`` / ``robust_scale`` configure a per-edge robust loss
+        applied during :meth:`optimise`. Pass ``"huber"`` or
+        ``"cauchy"`` on loop-closure edges; leave the default
+        ``"none"`` for trustworthy odometry edges.
+        """
         if a not in self._nodes:
             raise KeyError(f"unknown source node {a}")
         if b not in self._nodes:
@@ -195,7 +223,16 @@ class PoseGraph2D:
             float(measurement[1]),
             float(measurement[2]),
         )
-        self._edges.append(PoseEdge(a, b, meas, float(information)))
+        self._edges.append(
+            PoseEdge(
+                a,
+                b,
+                meas,
+                float(information),
+                robust=robust,
+                robust_scale=float(robust_scale),
+            )
+        )
 
     # ------------------------------------------------------------------
     # Read-only views
@@ -274,16 +311,25 @@ class PoseGraph2D:
                 r, J_a, J_b = self._linearise(edge)
                 w = edge.information
 
-                if huber_delta is not None:
-                    # Weighted residual norm under the *current* info:
-                    # ||r||_W = sqrt(w * (rx² + ry² + ryaw²))
+                # Per-edge robust kernel takes precedence over the
+                # global ``huber_delta`` so callers can mark closures
+                # as Cauchy/Huber while leaving odometry edges plain.
+                if edge.robust != "none":
+                    err_sq = w * (r[0] * r[0] + r[1] * r[1] + r[2] * r[2])
+                    err = math.sqrt(err_sq) if err_sq > 0.0 else 0.0
+                    k = edge.robust_scale
+                    if edge.robust == "huber":
+                        if err > k:
+                            w = w * (k / err)
+                    elif edge.robust == "cauchy":
+                        # Cauchy IRLS factor: 1 / (1 + (err/k)^2).
+                        w = w * (1.0 / (1.0 + (err * err) / (k * k)))
+                elif huber_delta is not None:
+                    # Legacy global Huber path (still useful for
+                    # pre-existing graphs where every edge was added
+                    # with the default robust='none').
                     err_sq = w * (r[0] * r[0] + r[1] * r[1] + r[2] * r[2])
                     if err_sq > huber_delta * huber_delta:
-                        # Huber: scale info by delta / ||r||_W so the
-                        # quadratic envelope becomes linear past the
-                        # threshold. Squaring is implicit because the
-                        # downstream blocks are J^T (w * scale²) J via
-                        # the substitution w → w * scale.
                         scale = huber_delta / math.sqrt(err_sq)
                         w = w * scale
 

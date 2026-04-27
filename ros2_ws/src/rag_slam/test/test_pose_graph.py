@@ -255,6 +255,61 @@ class PoseGraphConvergenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pg.optimise(huber_delta=-1.0)
 
+    def test_per_edge_cauchy_kernel_rejects_outlier(self) -> None:
+        # Same setup as the Huber test but the kernel is configured
+        # per-edge: only the closure edge is robustified.
+        def _build() -> PoseGraph2D:
+            pg = PoseGraph2D()
+            pg.add_node(0, (0.0, 0.0, 0.0))
+            pg.add_node(1, (1.0, 0.0, 0.0))
+            pg.add_node(2, (2.0, 0.0, 0.0))
+            pg.add_edge(0, 1, (1.0, 0.0, 0.0), information=10.0)
+            pg.add_edge(1, 2, (1.0, 0.0, 0.0), information=10.0)
+            pg.add_edge(
+                0, 2, (-3.0, 3.0, 0.0),
+                information=1.0,
+                robust="cauchy",
+                robust_scale=0.3,
+            )
+            return pg
+
+        pg = _build()
+        pg.optimise(max_iters=50)
+        node2 = pg.poses()[2]
+        true_dist = math.hypot(node2[0] - 2.0, node2[1])
+        self.assertLess(true_dist, 0.2)
+
+    def test_per_edge_huber_kernel(self) -> None:
+        def _build() -> PoseGraph2D:
+            pg = PoseGraph2D()
+            pg.add_node(0, (0.0, 0.0, 0.0))
+            pg.add_node(1, (1.0, 0.0, 0.0))
+            pg.add_node(2, (2.0, 0.0, 0.0))
+            pg.add_edge(0, 1, (1.0, 0.0, 0.0), information=10.0)
+            pg.add_edge(1, 2, (1.0, 0.0, 0.0), information=10.0)
+            pg.add_edge(
+                0, 2, (-3.0, 3.0, 0.0),
+                information=1.0,
+                robust="huber",
+                robust_scale=0.3,
+            )
+            return pg
+
+        pg = _build()
+        pg.optimise(max_iters=50)
+        node2 = pg.poses()[2]
+        true_dist = math.hypot(node2[0] - 2.0, node2[1])
+        self.assertLess(true_dist, 0.5)
+
+    def test_per_edge_kernel_validates_inputs(self) -> None:
+        pg = PoseGraph2D()
+        pg.add_node(0, (0.0, 0.0, 0.0))
+        pg.add_node(1, (1.0, 0.0, 0.0))
+        with self.assertRaises(ValueError):
+            pg.add_edge(0, 1, (1.0, 0.0, 0.0), robust="bogus")
+        with self.assertRaises(ValueError):
+            pg.add_edge(0, 1, (1.0, 0.0, 0.0), robust="huber", robust_scale=0.0)
+
 
 class PoseEdgeTests(unittest.TestCase):
     def test_pose_edge_is_immutable(self) -> None:
