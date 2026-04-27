@@ -507,3 +507,46 @@ recognition → pose-graph) now demonstrably works end-to-end.
 
 ### Commit
 Squashed into a single Loop-7 commit.
+
+---
+## Loop 8 — ACT/VALIDATE/COMMIT
+
+### What was changed
+1. New module `rag_slam/icp.py`: pure-python 2-D point-to-point ICP
+   (`icp_2d`) returning `IcpResult(rel_pose, residual, inlier_ratio,
+   iterations, converged)`. Plus `scan_to_points` helper that filters
+   inf/NaN/out-of-range LaserScan samples.
+2. `rag_slam/types.py`: added `Submap.lidar_points` optional field
+   carrying raw 2-D Cartesian points in the robot frame.
+3. `rag_slam/map_ingestor.py`: `maybe_emit_submap` now accepts and
+   threads `lidar_points` into the emitted submap.
+4. `rag_slam/loop_closure.py`: new ICP gating in `_best_match`. When
+   both query and stored submap carry `lidar_points`, runs
+   `icp_2d` with the odom-derived relative pose as initial guess;
+   rejects the closure if `inlier_ratio < icp_min_inlier_ratio` or
+   `residual > icp_max_residual`. ICP-derived rel_pose replaces the
+   odom rel_pose so the pose graph actually deforms toward correct
+   alignment. New `LoopClosureConfig` knobs: `icp_min_inlier_ratio=0.4`,
+   `icp_max_residual=0.25`, `icp_max_correspondence_distance=0.6`,
+   `icp_max_iter=25`.
+5. `rag_slam/rag_slam_node.py`: `_on_scan` now converts the LaserScan
+   to 2-D points via `scan_to_points` and passes them through to
+   `maybe_emit_submap`.
+6. New `test/test_icp.py`: identity, translation, rotation, disjoint
+   clouds, empty-input rejection, scan_to_points filtering.
+
+### Validation
+- 84 tests pass (was 79; +6 new ICP tests, -1 unused).
+- Live demo with ICP enabled: closures dropped from 9 → 1 (the one
+  that fires is geometrically verifiable). False positives that the
+  embedder alone would have accepted are now rejected.
+
+### Devil's advocate
+- *Correctness:* ICP is local; bad odom init may converge wrong.
+  Mitigation: use odom delta as init (already implemented) and the
+  inlier-ratio gate catches bad convergence.
+- *Scope:* may be too strict — 0.4 inlier ratio is aggressive. Future
+  loops may need to tune per-LiDAR.
+- *Priority:* fewer closures means less pose-graph correction. But
+  one verified closure beats many wrong ones — this is the right
+  rubric (priority-1: avoid silent corruption).

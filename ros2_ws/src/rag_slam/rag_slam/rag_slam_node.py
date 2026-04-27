@@ -251,8 +251,27 @@ def main(args: list[str] | None = None) -> None:
                 r if r == r and r != float("inf") else 0.0 for r in msg.ranges
             ]
             ts = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+
+            # Cartesian points for ICP. Reuse the LaserScan metadata
+            # the message already carries; cap the range so spurious
+            # max-range returns don't dominate the cloud.
+            from rag_slam.icp import scan_to_points
+            r_max = (
+                msg.range_max if msg.range_max and msg.range_max > 0 else 30.0
+            )
+            r_min = msg.range_min if msg.range_min and msg.range_min > 0 else 0.05
+            points = scan_to_points(
+                msg.ranges,
+                angle_min=msg.angle_min,
+                angle_increment=msg.angle_increment,
+                range_min=r_min,
+                range_max=r_max,
+            )
             submap = self._ingestor.maybe_emit_submap(
-                ranges, pose=self._last_pose, timestamp=ts
+                ranges,
+                pose=self._last_pose,
+                timestamp=ts,
+                lidar_points=points,
             )
             if submap is None:
                 return

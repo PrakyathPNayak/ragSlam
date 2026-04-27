@@ -90,6 +90,7 @@ class MapIngestor:
         timestamp: float,
         image_features: Sequence[float] | None = None,
         text_descriptor: str | None = None,
+        lidar_points: Sequence[tuple[float, float]] | None = None,
     ) -> Submap | None:
         """Return a :class:`Submap` if the robot has travelled far enough.
 
@@ -118,6 +119,11 @@ class MapIngestor:
                 else None
             ),
             text_descriptor=text_descriptor,
+            lidar_points=(
+                tuple((float(x), float(y)) for x, y in lidar_points)
+                if lidar_points is not None
+                else None
+            ),
         )
 
 

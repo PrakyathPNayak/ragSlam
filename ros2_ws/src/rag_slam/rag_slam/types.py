@@ -37,6 +37,11 @@ class Submap:
     lidar_features: tuple[float, ...]
     image_features: tuple[float, ...] | None = None
     text_descriptor: str | None = None
+    lidar_points: tuple[tuple[float, float], ...] | None = None
+    """Optional raw 2-D Cartesian LiDAR points in the robot frame.
+    When present they are used by the loop-closure detector to
+    geometrically verify candidate matches via ICP. ``None`` keeps the
+    detector in pure-embedder mode (back-compat with loop 1–7)."""
 
 
 @dataclass(frozen=True)

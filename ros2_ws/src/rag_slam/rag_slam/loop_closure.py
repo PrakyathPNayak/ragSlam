@@ -64,6 +64,24 @@ class LoopClosureConfig:
     min_score: float = 0.85
     """Minimum cosine similarity for a candidate to be accepted."""
 
+    icp_min_inlier_ratio: float = 0.4
+    """Reject the closure if 2-D ICP between stored point clouds finds
+    fewer than this fraction of the source points have a target
+    correspondence within ``icp_max_correspondence_distance``. Only
+    enforced when *both* the query and candidate have ``points`` stored
+    in metadata."""
+
+    icp_max_residual: float = 0.25
+    """Reject the closure if the mean post-ICP point-pair residual
+    exceeds this many metres. Only enforced when ICP is run."""
+
+    icp_max_correspondence_distance: float = 0.6
+    """Per-iteration maximum nearest-neighbour distance ICP will
+    consider; samples beyond this are treated as outliers."""
+
+    icp_max_iter: int = 25
+    """ICP iteration cap. Pure-python ICP is O(n*m) per iter."""
+
 
 class LoopClosureDetector:
     """Inserts new submaps and reports loop closures via store queries."""
@@ -99,6 +117,9 @@ class LoopClosureDetector:
         }
         if submap.text_descriptor is not None:
             metadata["text"] = submap.text_descriptor
+        points = getattr(submap, "lidar_points", None)
+        if points:
+            metadata["points"] = tuple((float(x), float(y)) for x, y in points)
 
         submap_id = self._store.add(vector, metadata)
 
@@ -155,10 +176,43 @@ class LoopClosureDetector:
                 # will pass either.
                 return None
 
-            # TODO(loop-3): replace with feature-based verification (e.g.,
-            # ICP on LiDAR submaps or RANSAC on visual correspondences)
-            # before returning. Until then, the pose-distance gate above
-            # is the only geometric check.
+            # Geometric verification via 2-D ICP. Requires raw points on
+            # both the query and the candidate; if either is missing we
+            # accept based on the cosine score + pose-distance gate
+            # (back-compat with submaps ingested before lidar_points
+            # was wired through).
+            query_points = getattr(query, "lidar_points", None)
+            stored_points = r.entry.metadata.get("points")
+            if query_points and stored_points:
+                from rag_slam.icp import icp_2d
+                # Initial guess: relative pose from odom estimates.
+                if stored_pose is not None:
+                    init = _relative_pose(query.pose, stored_pose)
+                else:
+                    init = (0.0, 0.0, 0.0)
+                try:
+                    icp = icp_2d(
+                        query_points,
+                        stored_points,
+                        initial_guess=init,
+                        max_iter=cfg.icp_max_iter,
+                        max_correspondence_distance=cfg.icp_max_correspondence_distance,
+                    )
+                except ValueError:
+                    # Empty cloud — fall back to score-only acceptance.
+                    icp = None
+                if icp is not None:
+                    if (
+                        icp.inlier_ratio < cfg.icp_min_inlier_ratio
+                        or icp.residual > cfg.icp_max_residual
+                    ):
+                        # Cosine said yes, geometry said no — keep
+                        # looking down the result list rather than
+                        # returning None, in case a lower-score
+                        # candidate verifies.
+                        continue
+                    rel = icp.rel_pose
+
             return LoopClosureCandidate(
                 query_id=query_id,
                 match_id=entry_id,
