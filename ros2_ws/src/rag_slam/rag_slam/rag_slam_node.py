@@ -152,6 +152,7 @@ def main(args: list[str] | None = None) -> None:
             self.declare_parameter("odom_edge_information", 1.0)
             self.declare_parameter("loop_edge_information", 100.0)
             self.declare_parameter("optimised_path_frame", "map")
+            self.declare_parameter("pose_graph_huber_delta", 1.0)
 
             min_travel = float(
                 self.get_parameter("submap_min_travel_distance").value
@@ -345,7 +346,11 @@ def main(args: list[str] | None = None) -> None:
                     f"({candidate.match_id} or {candidate.query_id})"
                 )
             else:
-                self._pose_graph.optimise(max_iters=10)
+                hd = float(self.get_parameter("pose_graph_huber_delta").value)
+                self._pose_graph.optimise(
+                    max_iters=10,
+                    huber_delta=(hd if hd > 0.0 else None),
+                )
 
             self.get_logger().info(
                 f"loop closure: query={candidate.query_id} match={candidate.match_id} "

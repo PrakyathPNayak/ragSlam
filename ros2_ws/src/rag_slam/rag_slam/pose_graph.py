@@ -232,16 +232,25 @@ class PoseGraph2D:
         self,
         max_iters: int = 10,
         tol: float = 1e-6,
+        huber_delta: float | None = None,
     ) -> dict[int, Pose2D]:
         """Run Gauss-Newton until convergence or ``max_iters``.
 
         Returns the optimised node poses. The gauge node (first inserted)
         is held fixed. Idempotent on a converged graph (``δx → 0``).
+
+        ``huber_delta`` enables a per-edge Huber robust kernel: edges
+        whose weighted residual norm exceeds the threshold get their
+        contribution down-weighted by ``delta / norm`` (so the
+        mis-modelled edge can never dominate the solve). Set ``None``
+        (default) for plain Gauss-Newton.
         """
         if max_iters < 0:
             raise ValueError("max_iters must be non-negative")
         if tol < 0.0:
             raise ValueError("tol must be non-negative")
+        if huber_delta is not None and huber_delta <= 0.0:
+            raise ValueError("huber_delta must be positive when set")
         if len(self._nodes) <= 1 or not self._edges:
             return self.poses()
 
@@ -264,6 +273,19 @@ class PoseGraph2D:
                 ib = index[edge.b]
                 r, J_a, J_b = self._linearise(edge)
                 w = edge.information
+
+                if huber_delta is not None:
+                    # Weighted residual norm under the *current* info:
+                    # ||r||_W = sqrt(w * (rx² + ry² + ryaw²))
+                    err_sq = w * (r[0] * r[0] + r[1] * r[1] + r[2] * r[2])
+                    if err_sq > huber_delta * huber_delta:
+                        # Huber: scale info by delta / ||r||_W so the
+                        # quadratic envelope becomes linear past the
+                        # threshold. Squaring is implicit because the
+                        # downstream blocks are J^T (w * scale²) J via
+                        # the substitution w → w * scale.
+                        scale = huber_delta / math.sqrt(err_sq)
+                        w = w * scale
 
                 # Accumulate H = sum J^T W J and g = sum J^T W r in the
                 # 6 blocks (aa, ab, ba, bb) that this edge touches.

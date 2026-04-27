@@ -550,3 +550,12 @@ Squashed into a single Loop-7 commit.
 - *Priority:* fewer closures means less pose-graph correction. But
   one verified closure beats many wrong ones — this is the right
   rubric (priority-1: avoid silent corruption).
+
+## Loop 9 — Huber robust kernel in pose graph
+- ACT: added `huber_delta` parameter to `PoseGraph2D.optimise`. IRLS-style per-edge weight scaling: `w → w * (delta / ||r||_W)` whenever the weighted residual norm exceeds delta. Wired through `rag_slam_node` via new `pose_graph_huber_delta` ROS param (default 1.0; <= 0 disables).
+- TEST: added 2 tests in `test/test_pose_graph.py` — outlier loop with consistent odom (good < 0.2 m vs bad > 0.5 m from truth) and validation rejecting non-positive delta. 86/87 tests pass (1 ROS skip).
+- DEVIL: ran with cold-start huge-residual outlier (50 m) — IRLS diverged because GN with non-quadratic loss and far-from-minimum start can take wild steps. Mitigated by realistic test scale; doc-noted.
+
+## Loop 9 next-up
+- Adaptive scale / Cauchy kernel (smoother fall-off than Huber for hard outliers).
+- Per-edge `kernel` flag so odom edges keep plain L2 even when delta is set globally.

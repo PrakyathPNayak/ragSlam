@@ -216,6 +216,45 @@ class PoseGraphConvergenceTests(unittest.TestCase):
         for nid in first:
             self.assertTrue(_pose_close(first[nid], second[nid]))
 
+    def test_huber_kernel_rejects_outlier_loop(self) -> None:
+        # Three nodes in a line; two consistent odom edges plus one
+        # outlier loop edge that should be down-weighted by the kernel.
+        def _build() -> PoseGraph2D:
+            pg = PoseGraph2D()
+            pg.add_node(0, (0.0, 0.0, 0.0))
+            pg.add_node(1, (1.0, 0.0, 0.0))
+            pg.add_node(2, (2.0, 0.0, 0.0))
+            pg.add_edge(0, 1, (1.0, 0.0, 0.0), information=10.0)
+            pg.add_edge(1, 2, (1.0, 0.0, 0.0), information=10.0)
+            # Outlier loop: claims 2 sits at (-3, 3) wrt 0.
+            pg.add_edge(0, 2, (-3.0, 3.0, 0.0), information=1.0)
+            return pg
+
+        pg_bad = _build()
+        pg_bad.optimise(max_iters=50)
+        bad = pg_bad.poses()[2]
+
+        pg_good = _build()
+        pg_good.optimise(max_iters=50, huber_delta=0.3)
+        good = pg_good.poses()[2]
+
+        true_dist_bad = math.hypot(bad[0] - 2.0, bad[1])
+        true_dist_good = math.hypot(good[0] - 2.0, good[1])
+        # Huber-protected solution should be much closer to the true
+        # pose (2, 0) than the unprotected one.
+        self.assertLess(true_dist_good, 0.2)
+        self.assertGreater(true_dist_bad, 0.5)
+
+    def test_huber_delta_rejects_non_positive(self) -> None:
+        pg = PoseGraph2D()
+        pg.add_node(0, (0.0, 0.0, 0.0))
+        pg.add_node(1, (1.0, 0.0, 0.0))
+        pg.add_edge(0, 1, (1.0, 0.0, 0.0))
+        with self.assertRaises(ValueError):
+            pg.optimise(huber_delta=0.0)
+        with self.assertRaises(ValueError):
+            pg.optimise(huber_delta=-1.0)
+
 
 class PoseEdgeTests(unittest.TestCase):
     def test_pose_edge_is_immutable(self) -> None:
